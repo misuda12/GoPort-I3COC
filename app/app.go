@@ -402,7 +402,7 @@ func (scene *viewerScene) Draw(app *App, screen *ebiten.Image) { scene.view.Draw
 
 // PortRevision – revize portu: počet kol úprav v naší konverzaci, která jsou v kontextu vidět (od 12. 12. 14:56;
 // starší kola se nedochovala). Každé další doručení zvýší číslo o 1.
-const PortRevision = 74
+const PortRevision = 75
 
 // setupLog – výpisy jdou do konzole (Windows: příkazová řádka, ze které se hra spustila, nebo vlastní okno
 // s -console); s -verbose navíc do souboru inotia3.log ve složce nastavení (přepíše se při každém spuštění).

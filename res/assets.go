@@ -87,7 +87,8 @@ func (assets *Assets) index(zr *zip.Reader) error {
 }
 
 // FindAPK hledá APK hry: nejdřív kopii uloženou po přetažení do okna (složka nastavení), pak vedle
-// spustitelného souboru, v jeho podsložce "data", vedle balíčku .app a v aktuální složce.
+// spustitelného souboru, v jeho podsložce "data", uvnitř balíčku .app (Contents/Resources, viz mkapp.sh),
+// vedle balíčku .app a v aktuální složce.
 func FindAPK() (string, error) {
 	p, _, err := FindAPKWhy()
 	return p, err
@@ -102,7 +103,8 @@ func FindAPKWhy() (string, string, error) {
 	var places []place
 	if exe, err := os.Executable(); err == nil {
 		d := filepath.Dir(exe)
-		places = append(places, place{d, "vedle programu"}, place{filepath.Join(d, "data"), "ve složce data vedle programu"},
+		places = append(places, place{filepath.Join(d, "..", "Resources"), "uvnitř balíčku .app"}, // Contents/MacOS → Contents/Resources
+			place{d, "vedle programu"}, place{filepath.Join(d, "data"), "ve složce data vedle programu"},
 			place{filepath.Join(d, "..", "..", ".."), "vedle balíčku .app"}) // Contents/MacOS → složka s .app
 	}
 	if wd, err := os.Getwd(); err == nil {
