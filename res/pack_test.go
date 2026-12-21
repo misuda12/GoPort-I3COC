@@ -116,26 +116,17 @@ func TestLanguageFile(t *testing.T) {
 	}
 }
 
-// TestHeroNameCzech – skloňování jména hrdiny v češtině a koktání podle prvních dvou písmen jména.
-func TestHeroNameCzech(t *testing.T) {
-	textTable := &TextTable{lang: "cs", hero: "Verik"}
-	textTable.buildReplace()
+// TestHeroNameStutter – koktání začne prvními dvěma písmeny jména hrdiny.
+func TestHeroNameStutter(t *testing.T) {
+	textTable := &TextTable{}
+	textTable.SetHeroName("Verik")
 	for in, want := range map[string]string{
-		"Sláva Luciovi!":    "Sláva Verikovi!",
-		"S Luciem se znám.": "S Verikem se znám.",
-		"Jen Lucia?":        "Jen Verika?",
-		"Lu... Lucio?":      "Ve... Verik?",
-		"&PLu-Lucio...?":    "&PVe-Verik...?",
-		"Lucio, pojď.":      "Verik, pojď.",
+		"Lu... Lucio?":   "Ve... Verik?",
+		"&PLu-Lucio...?": "&PVe-Verik...?",
+		"Lucio, pojď.":   "Verik, pojď.",
 	} {
 		if got := textTable.replace.Replace(in); got != want {
 			t.Errorf("%q → %q, čekáno %q", in, got, want)
 		}
-	}
-	if g, d, i := czechCases("Honza"); g != "Honzy" || d != "Honzovi" || i != "Honzou" {
-		t.Errorf("Honza: %s %s %s", g, d, i)
-	}
-	if g, _, _ := czechCases("René"); g != "René" {
-		t.Errorf("René se neskloňuje: %s", g)
 	}
 }

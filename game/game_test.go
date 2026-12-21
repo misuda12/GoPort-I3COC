@@ -2318,15 +2318,15 @@ func TestHardcoreNoHPRegen(t *testing.T) {
 func TestWoundBleedInfection(t *testing.T) {
 	world := newTestWorld(t, 0, 12, 30)
 	player := world.PLAYER_pActivePlayer
-	for _, c := range []struct{ monster, kind int }{{148, woundBleed}, {42, woundInfection}} {
+	for _, c := range []struct{ monster, kind int }{{148, woundBleed}, {42, woundInfection}, {130, woundBurn}} {
 		monster := world.NewMonster(c.monster)
 		monster.Team = TeamEnemy
-		player.combat.wound = wound{}
-		for i := 0; i < 500 && player.combat.wound.left == 0; i++ {
-			world.woundOnHit(monster, player)
+		player.combat.wounds = [numWounds]wound{}
+		for i := 0; i < 500 && !player.wounded(c.kind); i++ {
+			world.woundOnHit(monster, player, 10)
 		}
-		if player.combat.wound.kind != c.kind {
-			t.Fatalf("příšera %d: rána %+v", c.monster, player.combat.wound)
+		if !player.wounded(c.kind) {
+			t.Fatalf("příšera %d: rána %d nevznikla", c.monster, c.kind)
 		}
 		if len(player.UI_GetBuffInfo()) == 0 {
 			t.Fatal("bez ikony")
@@ -2338,11 +2338,69 @@ func TestWoundBleedInfection(t *testing.T) {
 			t.Fatalf("příšera %d: HP %d → %d", c.monster, hp, player.HP)
 		}
 		player.HP = 5
-		player.combat.wound.left = 15 * 5
+		player.combat.wounds[c.kind].left = 15 * 5
 		tick(world, 5*15)
 		if player.HP < 1 {
 			t.Fatal("rána zabila")
 		}
+	}
+}
+
+// TestMonsterEffects – pavučina zpomalí, koroze sníží obranu, prokletí půlí léčení, omrznutí zpomalí útok,
+// golem omráčí, mág umlčí (stav 8), upír se zásahem vyléčí; po vypršení se atributy vrátí.
+func TestMonsterEffects(t *testing.T) {
+	world := newTestWorld(t, 0, 12, 30)
+	player := world.PLAYER_pActivePlayer
+	hit := func(monster, kind int) *Char {
+		m := world.NewMonster(monster)
+		m.Team = TeamEnemy
+		player.combat.wounds = [numWounds]wound{}
+		for i := 0; i < 2000 && (kind < numWounds && !player.wounded(kind) || kind > numWounds && i == 0); i++ {
+			world.woundOnHit(m, player, 100)
+		}
+		return m
+	}
+	speed, def, cycle := player.CHAR_GetAttr(AttrMoveSpeed), player.CHAR_GetAttr(AttrDefense), player.CHAR_GetAttr(31)
+	hit(246, woundWeb)
+	if player.CHAR_GetAttr(AttrMoveSpeed) != max(speed/2, 1) {
+		t.Errorf("pavučina: rychlost %d → %d", speed, player.CHAR_GetAttr(AttrMoveSpeed))
+	}
+	hit(16, woundCorrosion)
+	if player.CHAR_GetAttr(AttrDefense) != def*8/10 {
+		t.Errorf("koroze: obrana %d → %d", def, player.CHAR_GetAttr(AttrDefense))
+	}
+	hit(131, woundFrost)
+	if player.CHAR_GetAttr(31) != cycle*13/10 {
+		t.Errorf("omrznutí: útok %d → %d", cycle, player.CHAR_GetAttr(31))
+	}
+	tick(world, 5*15)
+	if player.CHAR_GetAttr(AttrMoveSpeed) != speed || player.CHAR_GetAttr(31) != cycle {
+		t.Error("po vypršení se atributy nevrátily")
+	}
+	hit(56, woundCurse)
+	player.HP = 100
+	player.CHAR_AddLife(40)
+	if player.HP != 120 {
+		t.Errorf("prokletí: léčení 40 → %d", player.HP-100)
+	}
+	player.combat.wounds = [numWounds]wound{}
+	for i := 0; i < 2000 && !player.HasState(StateStun); i++ {
+		world.woundOnHit(world.NewMonster(136), player, 10)
+	}
+	if !player.HasState(StateStun) {
+		t.Error("golem neomráčil")
+	}
+	for i := 0; i < 2000 && !player.HasState(StateOblivion); i++ {
+		world.woundOnHit(world.NewMonster(73), player, 10)
+	}
+	if !player.HasState(StateOblivion) {
+		t.Error("mág neumlčel")
+	}
+	vamp := world.NewMonster(378)
+	vamp.HP = 10
+	world.woundOnHit(vamp, player, 100)
+	if vamp.HP != 40 {
+		t.Errorf("upír se nevyléčil: %d", vamp.HP)
 	}
 }
 
@@ -2603,4 +2661,52 @@ func TestCompanionFollowsTrail(t *testing.T) {
 		}
 	}
 	t.Skip("žádné volné místo")
+}
+
+// TestRagingChargeNeedsPath – cíl za zdí (žádná cesta k doskoku): Raging Charge není v dosahu, a když se
+// přesto sešle, barbar se nepřesune a cíl nedostane poškození.
+func TestRagingChargeNeedsPath(t *testing.T) {
+	world := newTestWorld(t, 0, 12, 30)
+	player := world.PLAYER_pActivePlayer
+	player.Skills[14] = 5
+	wall := func(x, y int) bool {
+		for _, d := range [][2]int{{0, 0}, {8, 0}, {-8, 0}, {0, 8}, {0, -8}, {16, 0}, {0, 16}, {0, -16}, {-16, 0}} {
+			if !world.MAP_IsBlockingByPixel(x+d[0], y+d[1]) {
+				return false
+			}
+		}
+		return true
+	}
+	for ty := 1; ty < world.Map.H-1; ty++ {
+		for tx := 1; tx < world.Map.W-4; tx++ {
+			px, py := tx*16+8, ty*16+8
+			if world.MAP_IsBlockingByPixel(px, py) || !wall(px+48, py) {
+				continue
+			}
+			world.CHARSYSTEM_pPool = []*Char{player}
+			player.X, player.Y = px, py
+			m := testMonster(world, 48)
+			m.HP = m.CHAR_GetAttr(AttrMaxHP)
+			if CHAR_GetRectDistance(player, m) > player.CHAR_GetActDistanceID(14) {
+				continue
+			}
+			if player.inActRange(m, 14) {
+				t.Fatal("Raging Charge na cíl za zdí nemá být v dosahu")
+			}
+			hp := m.HP
+			world.CHAR_BeginAction(player, m, 14)
+			for i := 0; i < 30 && player.combat.attacking; i++ { // jen během akce (pak hráč jde k cíli pěšky)
+				m.X, m.Y = px+48, py
+				world.GAMESTATE_ProcessPlay(Input{Dir: -1, Skill: -1})
+				if player.X != px || player.Y != py {
+					t.Fatalf("barbar skočil přes zeď na %d,%d (snímek %d)", player.X, player.Y, player.Frame)
+				}
+			}
+			if m.HP != hp {
+				t.Fatalf("cíl za zdí dostal poškození %d", hp-m.HP)
+			}
+			return
+		}
+	}
+	t.Skip("žádné místo u zdi")
 }

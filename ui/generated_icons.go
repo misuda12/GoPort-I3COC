@@ -33,6 +33,11 @@ const (
 	ICO_INFECTION                // 9 × 9, ikona buffu: infekce (zelený zárodek)
 	ICO_SLOT_BLOCKED             // W × W, obsazené políčko výbavy (druhá ruka u obouruční zbraně): tmavé X
 	ICO_GUIDE_ARROW              // 16 × 20, zlatá šipka dolů s tmavým okrajem (nápověda nad cílem na mapě), Alpha
+	ICO_BURN                     // 9 × 9, ikona buffu: popálení (plamen)
+	ICO_CURSE                    // 9 × 9, ikona buffu: prokletí (fialová lebka – horší léčení)
+	ICO_CORROSION                // 9 × 9, ikona buffu: koroze (rozleptaný štít)
+	ICO_WEB                      // 9 × 9, ikona buffu: pavučina (zpomalení)
+	ICO_FROST                    // 9 × 9, ikona buffu: omrznutí (vločka)
 )
 
 // IcoState – stav ikony (co která ikona používá, je u ICO_*).
@@ -87,10 +92,72 @@ var icoInfection = []string{
 	" KKKKKKK ",
 }
 
+var icoBurn = []string{
+	" KKKKKKK ",
+	"K...O...K",
+	"K..OO.O.K",
+	"K.OOYOO.K",
+	"K.OYYYO.K",
+	"KOOYWYOOK",
+	"K.OYYYO.K",
+	"K..OOO..K",
+	" KKKKKKK ",
+}
+
+var icoCurse = []string{
+	" KKKKKKK ",
+	"K..PPP..K",
+	"K.PPPPP.K",
+	"K.PkPkP.K",
+	"K.PPPPP.K",
+	"K..PkP..K",
+	"K..P.P..K",
+	"K.......K",
+	" KKKKKKK ",
+}
+
+var icoCorrosion = []string{
+	" KKKKKKK ",
+	"K.SSSSS.K",
+	"K.SSASS.K",
+	"K.SAASS.K",
+	"K.SSSAS.K",
+	"K..SAS..K",
+	"K...S.A.K",
+	"K.....A.K",
+	" KKKKKKK ",
+}
+
+var icoWeb = []string{
+	" KKKKKKK ",
+	"KW..W..WK",
+	"K.W.W.W.K",
+	"K..WWW..K",
+	"KWWWWWWWK",
+	"K..WWW..K",
+	"K.W.W.W.K",
+	"KW..W..WK",
+	" KKKKKKK ",
+}
+
+var icoFrost = []string{
+	" KKKKKKK ",
+	"K...B...K",
+	"K.B.B.B.K",
+	"K..BCB..K",
+	"KBBCWCBBK",
+	"K..BCB..K",
+	"K.B.B.B.K",
+	"K...B...K",
+	" KKKKKKK ",
+}
+
 var icoWoundColors = map[byte]color.NRGBA{
 	'K': {30, 22, 18, 230}, '.': {60, 45, 40, 200},
 	'R': {205, 25, 25, 255}, 'H': {255, 140, 130, 255}, 'D': {120, 10, 10, 255},
 	'G': {120, 175, 40, 255}, 'Y': {225, 230, 90, 255},
+	'O': {240, 110, 20, 255}, 'W': {235, 235, 235, 255}, 'P': {170, 90, 220, 255}, 'k': {40, 10, 50, 255},
+	'S': {150, 160, 170, 255}, 'A': {170, 220, 40, 255}, 'B': {110, 180, 255, 255}, 'C': {200, 235, 255, 255},
 }
 
 var icoEthernet = []string{ // kabelová síť (počítač a dva uzly)
@@ -276,11 +343,9 @@ func drawIco(dst *ebiten.Image, ico Icon, x, y int, st IcoState) int {
 		stroke(3.8, color.NRGBA{70, 220, 230, glow})
 		stroke(1.7, core)
 		return 16
-	case ICO_BLEED, ICO_INFECTION:
-		rows := icoBleed
-		if ico == ICO_INFECTION {
-			rows = icoInfection
-		}
+	case ICO_BLEED, ICO_INFECTION, ICO_BURN, ICO_CURSE, ICO_CORROSION, ICO_WEB, ICO_FROST:
+		rows := map[Icon][]string{ICO_BLEED: icoBleed, ICO_INFECTION: icoInfection, ICO_BURN: icoBurn, ICO_CURSE: icoCurse,
+			ICO_CORROSION: icoCorrosion, ICO_WEB: icoWeb, ICO_FROST: icoFrost}[ico]
 		for row, line := range rows {
 			for col := 0; col < len(line); col++ {
 				if line[col] != ' ' {

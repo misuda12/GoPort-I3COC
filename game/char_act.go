@@ -53,7 +53,7 @@ type combatState struct {
 	blocked   int  // kolikrát po sobě se nepodařilo k cíli udělat krok
 	gen       *generator
 	regen     int
-	wound     wound // port: krvácení / infekce od příšer (woundMonsters)
+	wounds    [numWounds]wound // port: rány od příšer (woundMonsters), index = druh
 
 	skill        int // právě sesílaná dovednost (-1 = běžný útok)
 	skillTarget  *Char
@@ -67,8 +67,9 @@ type combatState struct {
 	eff2Done   bool // efekt švihu ACTIVEANIMATION+4 přidán
 	shots      int  // field_1db: počet provedení akce (Multi Shot, Missile Storm)
 
-	rushFromX, rushFromY int // field_20c: odkud vyrazil Raging Charge
-	rushToX, rushToY     int // field_208: kam doskočí
+	rushFromX, rushFromY int  // field_20c: odkud vyrazil Raging Charge
+	rushToX, rushToY     int  // field_208: kam doskočí
+	rushFail             bool // Raging Charge nemá kam doskočit – nezasáhne
 }
 
 // CHAR_IsHostile – nepřítel (tým 1) bojuje s hráčovou stranou (tým 0) a naopak; neutrální NPC s nikým.
@@ -158,7 +159,25 @@ func (character *Char) inActRange(target *Char, act int) bool {
 	if CHAR_GetRectDistance(character, target) > character.CHAR_GetActDistanceID(act) {
 		return false
 	}
+	if act == 14 { // Raging Charge: jen když vede cesta k doskoku (přes útes ne – postava dojde blíž)
+		_, ok := character.world.rushLanding(character, target)
+		return ok
+	}
 	return character.world.Res.Game.T("ACTDATA").U8(act, 5) > 3 || character.world.MAP_IsLineClear(character.X, character.Y, target.X, target.Y)
+}
+
+// rushLanding – Raging Charge (CHAR_SearchPathAsTarget): místo doskoku dvě buňky (16 px) před cílem na průchozí
+// cestě nejvýš ACTDATA+5 + 2 kroků po 8 px. Cíl na dosah (≤ 3) s volnou přímkou = bez skoku, na místě.
+// false = skok nevede (cíl za útesem nebo zdí, cesta je delší).
+func (world *World) rushLanding(character, target *Char) ([2]int, bool) {
+	if world.CHAR_GetDistance(character, target) <= 3 {
+		return [2]int{character.X, character.Y}, world.MAP_IsLineClear(character.X, character.Y, target.X, target.Y)
+	}
+	path := world.ASTAR_FindPath(character, target.X, target.Y)
+	if n := len(path); n >= 3 && n <= world.Res.Game.T("ACTDATA").U8(14, 5)+2 {
+		return path[n-3], true
+	}
+	return [2]int{}, false
 }
 
 // inRange – cíl v dosahu běžného útoku.
@@ -340,38 +359,85 @@ func (world *World) CHAR_Act_DD(actor, target *Char, act, dmg int, magic bool) b
 	}
 	world.CHAR_AddDamage(actor, target, dmg, res, world.Res.Game.T("ACTDATA").U8(act, 10)&1 != 0)
 	actor.combat.inCombat = true
-	world.woundOnHit(actor, target)
+	world.woundOnHit(actor, target, dmg)
 	return true
 }
 
-// Krvácení a infekce (port): fyzický zásah příšery z woundMonsters s šancí poraní člena družiny.
+// Rány a zvláštní účinky příšer (port): zásah příšery z woundMonsters s šancí poraní člena družiny.
+// Rány trvají a mají ikonu u portrétu; omráčení, umlčení a vysátí života působí hned.
 const (
-	woundBleed = iota + 1
-	woundInfection
+	woundBleed     = iota + 1 // krvácení: poškození za sekundu
+	woundInfection            // infekce: poškození za sekundu, bez regenerace HP
+	woundBurn                 // popálení: krátce, ale silněji než krvácení
+	woundCurse                // prokletí: léčení na polovinu
+	woundCorrosion            // koroze: obrana −20 %
+	woundWeb                  // pavučina: poloviční rychlost pohybu
+	woundFrost                // omrznutí: poloviční pohyb a o 30 % pomalejší útok
+	numWounds
+	effStun    // omráčení na 1 s (těžký úder)
+	effSilence // umlčení na 3 s (stav 8 zapomnění – žádné aktivní dovednosti)
+	effDrain   // vysátí života: 30 % poškození vyléčí útočníka
 )
 
 type wound struct {
-	kind, left, dmg int // druh, zbývající ticky, poškození za sekundu
-	src             *Char
+	left, dmg int // zbývající ticky, poškození za sekundu
+	src       *Char
 }
 
-// woundMonsters – vlci, medvědi, pantery, pekelný pes, vlkodlaci, banditi a vrazi s čepelí, ještěři
-// (krvácení); červi (infekce).
+// woundRule – šance %, trvání v sekundách, poškození za sekundu = base + perLvl/10 × úroveň příšery.
+var woundRule = map[int]struct{ chance, secs, base, perLvl int }{
+	woundBleed:     {15, 8, 2, 6},
+	woundInfection: {20, 10, 1, 3},
+	woundBurn:      {15, 4, 4, 12},
+	woundCurse:     {15, 8, 0, 0},
+	woundCorrosion: {15, 6, 0, 0},
+	woundWeb:       {15, 3, 0, 0},
+	woundFrost:     {15, 4, 0, 0},
+	effStun:        {8, 1, 0, 0},
+	effSilence:     {10, 3, 0, 0},
+	effDrain:       {100, 0, 0, 0},
+}
+
+// woundMonsters – účinek zásahu podle MONDATA: vlci, medvědi, pantery, pekelný pes, vlkodlaci, banditi a vrazi
+// s čepelí, ještěři (krvácení); červi (infekce); ohniví mefiti, lávoví obři a ohnivé víly (popálení); nemrtví,
+// duchové a nekromanti (prokletí); mízoví a bažinní tvorové, ropuchy, baziliškové (koroze); pavouci (pavučina);
+// ledoví a vodní tvorové (omrznutí); ogři a golemi (omráčení); mágové a šamani (umlčení); netopýři a upíři (vysátí).
 var woundMonsters = map[int]int{
 	4: woundBleed, 148: woundBleed, 225: woundBleed, 248: woundBleed,
 	34: woundBleed, 220: woundBleed, 237: woundBleed, 244: woundBleed, 300: woundBleed,
 	104: woundBleed, 105: woundBleed, 123: woundBleed, 124: woundBleed, 191: woundBleed, 221: woundBleed, 377: woundBleed,
 	183: woundBleed,
-	364: woundBleed, 365: woundBleed, 366: woundBleed, 367: woundBleed, 368: woundBleed, 369: woundBleed, 370: woundBleed, 371: woundBleed, 471: woundBleed,
+	364: woundBleed, 365: woundBleed, 366: woundBleed, 367: woundBleed, 369: woundBleed, 370: woundBleed, 371: woundBleed, 471: woundBleed,
 	125: woundBleed, 126: woundBleed, 127: woundBleed, 128: woundBleed,
-	81: woundBleed, 214: woundBleed, 380: woundBleed, 418: woundBleed, 420: woundBleed,
+	81: woundBleed, 214: woundBleed, 418: woundBleed, 420: woundBleed,
 	407: woundBleed, 408: woundBleed,
 	42: woundInfection, 174: woundInfection, 329: woundInfection,
+	130: woundBurn, 180: woundBurn, 181: woundBurn, 182: woundBurn, 252: woundBurn, 304: woundBurn, 185: woundBurn,
+	343: woundBurn, 348: woundBurn, 353: woundBurn, 354: woundBurn, 486: woundBurn,
+	1: woundCurse, 35: woundCurse, 36: woundCurse, 37: woundCurse, 46: woundCurse, 47: woundCurse, 48: woundCurse,
+	49: woundCurse, 53: woundCurse, 56: woundCurse, 80: woundCurse, 113: woundCurse, 114: woundCurse, 115: woundCurse,
+	116: woundCurse, 117: woundCurse, 118: woundCurse, 119: woundCurse, 120: woundCurse, 121: woundCurse, 122: woundCurse,
+	268: woundCurse, 293: woundCurse, 396: woundCurse, 397: woundCurse, 413: woundCurse, 414: woundCurse,
+	415: woundCurse, 416: woundCurse, 428: woundCurse, 429: woundCurse, 434: woundCurse, 451: woundCurse, 461: woundCurse,
+	464: woundCurse, 470: woundCurse, 476: woundCurse,
+	16: woundCorrosion, 109: woundCorrosion, 168: woundCorrosion, 208: woundCorrosion, 308: woundCorrosion,
+	137: woundCorrosion, 207: woundCorrosion, 242: woundCorrosion, 243: woundCorrosion, 305: woundCorrosion,
+	390: woundCorrosion, 391: woundCorrosion,
+	20: woundWeb, 22: woundWeb, 111: woundWeb, 164: woundWeb, 176: woundWeb, 177: woundWeb, 246: woundWeb,
+	374: woundWeb, 438: woundWeb,
+	31: woundFrost, 50: woundFrost, 51: woundFrost, 52: woundFrost, 131: woundFrost, 28: woundFrost,
+	344: woundFrost, 349: woundFrost, 355: woundFrost, 356: woundFrost, 481: woundFrost,
+	160: effStun, 238: effStun, 239: effStun, 240: effStun, 241: effStun, 136: effStun, 215: effStun, 219: effStun,
+	338: effStun, 341: effStun, 427: effStun, 453: effStun,
+	70: effSilence, 73: effSilence, 76: effSilence, 79: effSilence, 162: effSilence, 171: effSilence, 190: effSilence,
+	194: effSilence, 198: effSilence, 202: effSilence, 204: effSilence, 213: effSilence, 217: effSilence,
+	302: effSilence, 368: effSilence, 400: effSilence, 406: effSilence, 409: effSilence, 479: effSilence,
+	43: effDrain, 44: effDrain, 378: effDrain, 379: effDrain, 380: effDrain, 381: effDrain,
 }
 
-// woundOnHit – krvácení: 15 % šance, 8 s, 2 + 0,6 × úroveň za sekundu; infekce: 20 %, 10 s,
-// 1 + 0,3 × úroveň za sekundu a po dobu nákazy se nedoplňuje HP. Nová rána jen obnoví trvání.
-func (world *World) woundOnHit(actor, target *Char) {
+// woundOnHit – zásah příšery z woundMonsters za dmg poškození: s šancí podle woundRule přidá ránu (nová
+// rána stejného druhu jen obnoví trvání), omráčí, umlčí, nebo vysaje život.
+func (world *World) woundOnHit(actor, target *Char, dmg int) {
 	kind := 0
 	if actor.Kind == KindMonster {
 		kind = woundMonsters[actor.Data]
@@ -379,14 +445,39 @@ func (world *World) woundOnHit(actor, target *Char) {
 	if kind == 0 || target.Team != TeamPlayer || !target.Alive() {
 		return
 	}
-	chance, secs, dmg := 15, 8, 2+actor.Level*6/10
-	if kind == woundInfection {
-		chance, secs, dmg = 20, 10, 1+actor.Level*3/10
-	}
-	if rand.Intn(100) >= chance {
+	rule := woundRule[kind]
+	if rand.Intn(100) >= rule.chance {
 		return
 	}
-	target.combat.wound = wound{kind: kind, left: secs * 15, dmg: dmg, src: actor}
+	switch kind {
+	case effStun:
+		world.CHAR_SetCharState(actor, target, StateStun, rule.secs)
+	case effSilence:
+		world.CHAR_SetCharState(actor, target, StateOblivion, rule.secs)
+	case effDrain:
+		if heal := dmg * 3 / 10; heal > 0 && actor.Alive() {
+			actor.CHAR_AddLife(heal)
+		}
+	default:
+		target.combat.wounds[kind] = wound{left: rule.secs * 15, dmg: rule.base + actor.Level*rule.perLvl/10, src: actor}
+		target.CHAR_ResetAttrUpdatedAll() // koroze, pavučina a omrznutí mění atributy
+	}
+}
+
+// Wounded – postava má ránu daného druhu.
+func (character *Char) wounded(kind int) bool { return character.combat.wounds[kind].left > 0 }
+
+// woundAttr – úpravy atributů ranami (volá CHAR_UpdateAttr).
+func (character *Char) woundAttr() {
+	if character.wounded(woundCorrosion) {
+		character.attr[AttrDefense] = character.attr[AttrDefense] * 8 / 10
+	}
+	if character.wounded(woundWeb) || character.wounded(woundFrost) {
+		character.attr[AttrMoveSpeed] = max(character.attr[AttrMoveSpeed]/2, 1)
+	}
+	if character.wounded(woundFrost) {
+		character.attr[31] = character.attr[31] * 13 / 10
+	}
 }
 
 // CHAR_Act_M_DD_Hit – druhá polovina CHAR_Act_M_DD (magický zásah po hodu na zásah).
@@ -418,6 +509,7 @@ func (world *World) CHAR_Act_M_DD_Hit(actor, target *Char, act, dmg, res int) bo
 	dmg = max(world.CHAR_SuccessOnMagicAttack(actor, target, dmg), 1)
 	world.CHAR_AddDamage(actor, target, dmg, res, world.Res.Game.T("ACTDATA").U8(act, 10)&1 != 0)
 	actor.combat.inCombat = true
+	world.woundOnHit(actor, target, dmg) // i magické zásahy (mágové, ohnivé víly)
 	return true
 }
 
@@ -709,14 +801,21 @@ func (world *World) CHAR_Process(character *Char) {
 	}
 	// regenerace HP a MP každé 2 s i v boji (CHARSYSTEM_ProcessAttributeRegen: všem postavám, bez ohledu na cíl)
 	combat.regen++
-	if w := &combat.wound; w.left > 0 {
-		if w.left--; w.left%15 == 0 && character.HP > 1 { // jednou za sekundu, nezabije
+	for kind := range combat.wounds {
+		w := &combat.wounds[kind]
+		if w.left <= 0 {
+			continue
+		}
+		if w.left--; w.left%15 == 0 && w.dmg > 0 && character.HP > 1 { // jednou za sekundu, nezabije
 			world.CHAR_AddDamage(w.src, character, min(w.dmg, character.HP-1), 8, false)
+		}
+		if w.left == 0 {
+			character.CHAR_ResetAttrUpdatedAll() // konec koroze, pavučiny, omrznutí
 		}
 	}
 	if combat.regen >= 30 && character.HP > 0 {
 		combat.regen = 0
-		infected := combat.wound.left > 0 && combat.wound.kind == woundInfection
+		infected := character.wounded(woundInfection)
 		// Hardcore a infekce: bez regenerace HP; v části bez hrdiny (???, šedá obrazovka) Hardcore regeneraci nebere
 		if (character.Team != TeamPlayer || !world.Hardcore() || world.mercBlock || world.MapEffect) && !infected {
 			character.CHAR_AddLife(max(character.CHAR_GetAttr(AttrHPRegen), 1))
@@ -1186,6 +1285,7 @@ func (world *World) CHAR_BeginActionEx(character, target *Char, act, action, lvl
 	combat.shots = 0
 	combat.rushFromX, combat.rushFromY = character.X, character.Y
 	combat.rushToX, combat.rushToY = character.X, character.Y
+	combat.rushFail = false
 	if d := character.CHAR_FindAnimationDefine(action); d >= 0 {
 		combat.active = world.Res.Game.T("ANIMATIONDEFINE").S16(d, 8)
 	}
@@ -1457,19 +1557,18 @@ func (world *World) CHAR_ProcessCrazyRush(character *Char, f int) {
 		if target == nil {
 			return
 		}
-		if world.CHAR_GetDistance(character, target) > 3 {
-			// CHAR_SearchPathAsTarget: doskočí po průchozí cestě těsně před cíl, přes zdi ne
-			path := world.ASTAR_FindPath(character, target.X, target.Y)
-			if n := len(path); n >= 3 && n <= world.Res.Game.T("ACTDATA").U8(14, 5)+2 { // dosah ACTDATA+5 v krocích po 8 px
-				end := path[n-3] // dvě buňky (16 px) před cílem
-				combat.rushToX, combat.rushToY = end[0], end[1]
-			}
+		end, ok := world.rushLanding(character, target)
+		combat.rushFail = !ok // cíl mezitím utekl za překážku: skok ani zásah
+		if ok {
+			combat.rushToX, combat.rushToY = end[0], end[1]
 		}
 		character.CHAR_SetDirectionTo(target)
 	case 2:
 		character.X, character.Y = combat.rushToX, combat.rushToY
 	case 3:
-		world.CHAR_ProcessAction(character)
+		if !combat.rushFail {
+			world.CHAR_ProcessAction(character)
+		}
 		combat.shots++
 	}
 }
@@ -2170,7 +2269,23 @@ type BuffIcon struct {
 const (
 	WoundBleed     = woundBleed
 	WoundInfection = woundInfection
+	WoundBurn      = woundBurn
+	WoundCurse     = woundCurse
+	WoundCorrosion = woundCorrosion
+	WoundWeb       = woundWeb
+	WoundFrost     = woundFrost
 )
+
+// woundNames – jméno rány a její účinek (seznam buffů v inventáři).
+var woundNames = [numWounds][2]string{
+	woundBleed:     {"Bleeding", "Loses HP over time"},
+	woundInfection: {"Infection", "Loses HP over time, no HP regeneration"},
+	woundBurn:      {"Burn", "Loses HP over time"},
+	woundCurse:     {"Curse", "Healing halved"},
+	woundCorrosion: {"Corrosion", "Defense -20%"},
+	woundWeb:       {"Web", "Move Speed -50%"},
+	woundFrost:     {"Frostbite", "Move Speed -50%, Attack Speed -30%"},
+}
 
 // UI_GetBuffInfo – stavy a buffy postavy s ikonou (záporná ikona se nekreslí).
 func (character *Char) UI_GetBuffInfo() []BuffIcon {
@@ -2187,8 +2302,10 @@ func (character *Char) UI_GetBuffInfo() []BuffIcon {
 			out = append(out, BuffIcon{Icon: icon, Bad: buffData.U8(activeBuff.id, 0)&1 != 0, Left: activeBuff.ticks})
 		}
 	}
-	if w := character.combat.wound; w.left > 0 { // vlastní ikona krvácení / infekce
-		out = append(out, BuffIcon{Icon: -1, Bad: true, Left: w.left, Wound: w.kind})
+	for kind, w := range character.combat.wounds { // rány (port) mají vlastní ikony
+		if w.left > 0 {
+			out = append(out, BuffIcon{Icon: -1, Bad: true, Left: w.left, Wound: kind})
+		}
 	}
 	return out
 }
@@ -2303,12 +2420,9 @@ func (character *Char) UI_GetBuffDetails() []BuffDetail {
 		}
 		out, k = append(out, d), k+1
 	}
-	if k < len(icons) { // krvácení / infekce
-		d := BuffDetail{BuffIcon: icons[k], Name: "Bleeding", Lines: []string{"Loses HP over time"}}
-		if icons[k].Wound == WoundInfection {
-			d.Name = "Infection"
-		}
-		out = append(out, d)
+	for ; k < len(icons); k++ { // rány
+		names := woundNames[icons[k].Wound]
+		out = append(out, BuffDetail{BuffIcon: icons[k], Name: names[0], Lines: []string{names[1]}})
 	}
 	return out
 }

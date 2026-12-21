@@ -182,6 +182,7 @@ func (character *Char) CHAR_UpdateAttr() {
 	if !shield { // CHAR_GetAttr: bez štítu ve slotu 7 není blok (35) ani snížení štítem (36)
 		character.attr[35], character.attr[36] = 0, 0
 	}
+	character.woundAttr()
 	for id := range character.attr {
 		if id != 32 && id != 30 && character.attr[id] < 0 {
 			character.attr[id] = 0
@@ -437,6 +438,9 @@ func (character *Char) CHAR_AddLife(v int) {
 		case world.CheatOneHit && character.Team == TeamEnemy:
 			v = -character.HP
 		}
+	}
+	if v > 0 && character.wounded(woundCurse) { // port: prokletí léčí jen napůl
+		v = max(v/2, 1)
 	}
 	old := character.HP
 	mx := character.CHAR_GetAttr(AttrMaxHP)

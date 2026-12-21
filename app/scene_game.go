@@ -907,17 +907,20 @@ func (scene *gameScene) drawBuffs(app *App, screen *ebiten.Image, character *gam
 	blinkOff := scene.session.World.Tick&2 != 0
 	for _, buff := range character.UI_GetBuffInfo() {
 		if buff.Left > 45 || !blinkOff {
-			switch buff.Wound {
-			case game.WoundBleed:
-				ui.DrawIco(screen, ui.ICO_BLEED, x, y, ui.IcoState{})
-			case game.WoundInfection:
-				ui.DrawIco(screen, ui.ICO_INFECTION, x, y, ui.IcoState{})
-			default:
+			if ico, ok := woundIcons[buff.Wound]; ok {
+				ui.DrawIco(screen, ico, x, y, ui.IcoState{})
+			} else {
 				app.UI.DrawRegion(screen, 3, ui.BuffIconPiece(buff.Icon), x, y, ui.PartOpts{})
 			}
 		}
 		x += 10
 	}
+}
+
+// woundIcons – ikony ran (port) u portrétu a v seznamu buffů.
+var woundIcons = map[int]ui.Icon{
+	game.WoundBleed: ui.ICO_BLEED, game.WoundInfection: ui.ICO_INFECTION, game.WoundBurn: ui.ICO_BURN,
+	game.WoundCurse: ui.ICO_CURSE, game.WoundCorrosion: ui.ICO_CORROSION, game.WoundWeb: ui.ICO_WEB, game.WoundFrost: ui.ICO_FROST,
 }
 
 // gaugeWidth vrátí délku ukazatele hodnoty cur z maxv při plné délce full, vždy v mezích 0..full.

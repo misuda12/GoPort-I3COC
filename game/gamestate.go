@@ -398,9 +398,6 @@ func (world *World) GAMESTATE_PressKeyPlay(player *Char, in Input) {
 			if world.MAP_nID != MercLobby && !world.mapSaveNoticeOK(link.Target&0x3ff) {
 				return
 			}
-			if world.linkLocked(link.Target & 0x3ff) {
-				return
-			}
 			if world.MAP_nID == 212 && link.Target&0x3ff == 211 { // GAMEPLAY_GoMapLink: 212 → 211 nejdřív obtížnost
 				if world.pendingLink == nil {
 					world.pendingLink = link
@@ -608,22 +605,6 @@ func (world *World) mapSaveNoticeOK(m int) bool {
 	}
 	world.POPUPMSG_CreateOKFromTextData(31, func() { world.MAPSYSTEM_SetSaveNoticeOn(m) })
 	return false
-}
-
-// linkLocked – port (přání hráče): Juanův úkryt a vězení ve West Crene (mapy 71, 72) jsou zamčené, dokud
-// do nich družinu nezavede příběh (událost 193, zajetí); originál je pustí dovnitř hned. Hráč dostane bublinu.
-func (world *World) linkLocked(m int) bool {
-	if world.MAP_nID != 39 || (m != 71 && m != 72) || world.EVTSYSTEM_GetEventState(193) {
-		return false
-	}
-	player := world.PLAYER_pActivePlayer
-	for _, bubble := range world.Bubbles {
-		if bubble.C == player {
-			return true
-		}
-	}
-	world.Bubbles = append(world.Bubbles, &Bubble{C: player, Text: "The door is locked.", TTL: 24})
-	return true
 }
 
 // MAPSYSTEM_IsSaveNotice – hráč už byl upozorněn, že se na mapě neukládá (MAPINFO+2 bit6 = vždy).

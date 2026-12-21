@@ -1278,16 +1278,12 @@ func (menu *invMenu) drawBuffList(app *App, scene *gameScene, screen *ebiten.Ima
 		return fmt.Sprintf("%d:%02d", sec/60, sec%60)
 	}
 	icon := func(d game.BuffDetail, x, y int) { // ikona 18 × 18 (výřez 9 × 9 dvojnásobně)
-		switch d.Wound {
-		case game.WoundBleed, game.WoundInfection:
+		switch ico, ok := woundIcons[d.Wound]; {
+		case ok:
 			if buffIconTmp == nil {
 				buffIconTmp = ebiten.NewImage(9, 9)
 			}
 			buffIconTmp.Clear()
-			ico := ui.ICO_BLEED
-			if d.Wound == game.WoundInfection {
-				ico = ui.ICO_INFECTION
-			}
 			ui.DrawIco(buffIconTmp, ico, 0, 0, ui.IcoState{})
 			op := &ebiten.DrawImageOptions{}
 			op.GeoM.Scale(2, 2)

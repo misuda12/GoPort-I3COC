@@ -462,18 +462,25 @@ func CHAR_SetStateFilter(character *Char, frame int, cs *ebiten.ColorScale) {
 		m := max(t[0], t[1], t[2], 1)
 		cs.Scale(0.45+0.55*t[0]/m, 0.45+0.55*t[1]/m, 0.45+0.55*t[2]/m, 1)
 	}
-	if w := character.combat.wound; w.left > 0 { // port: krvácení červeně, infekce nažloutle zeleně (pulzuje)
-		k := [3]float32{1, 0.75, 0.55}[frame/2%3]
-		if w.kind == woundInfection {
-			cs.Scale(1-0.25*k, 1-0.05*k, 1-0.55*k, 1)
-		} else {
-			cs.Scale(1, 1-0.45*k, 1-0.45*k, 1)
+	// port: rány pulzujícím nádechem (krvácení červeně, infekce nažloutle zeleně, popálení oranžově, prokletí
+	// fialově, koroze žlutozeleně, omrznutí modře; pavučina bez nádechu) – kreslí se první aktivní
+	for kind, tint := range woundTints {
+		if character.wounded(kind) && tint != [3]float32{} {
+			k := [3]float32{1, 0.75, 0.55}[frame/2%3]
+			cs.Scale(1-tint[0]*k, 1-tint[1]*k, 1-tint[2]*k, 1)
+			break
 		}
 	}
 	if character.HasState(StateDarkness) { // CHAR_SetInternalDarknessFilter
 		k := [4]float32{0.84, 0.8, 0.77, 0.8}[frame&3]
 		cs.Scale(k, k, k, 1)
 	}
+}
+
+// woundTints – o kolik se u rány ztlumí R, G, B (při plném pulzu).
+var woundTints = [numWounds][3]float32{
+	woundBleed: {0, 0.45, 0.45}, woundInfection: {0.25, 0.05, 0.55}, woundBurn: {0, 0.3, 0.6},
+	woundCurse: {0.2, 0.5, 0}, woundCorrosion: {0.2, 0, 0.5}, woundFrost: {0.45, 0.2, 0},
 }
 
 // OffStage – postava „za scénou“: událost ji odložila na neprůchozí dlaždici u okraje mapy (např. Charmer

@@ -394,7 +394,7 @@ func (scene *viewerScene) Draw(app *App, screen *ebiten.Image) { scene.view.Draw
 
 // PortRevision – revize portu: počet kol úprav v naší konverzaci, která jsou v kontextu vidět (od 12. 12. 14:56;
 // starší kola se nedochovala). Každé další doručení zvýší číslo o 1.
-const PortRevision = 76
+const PortRevision = 77
 
 // startProfile – INOTIA3_CPUPROFILE=soubor: profil CPU (vývojová pomůcka), INOTIA3_CPUPROFILE_SEC=n jen
 // prvních n sekund; vrací ukončení.
