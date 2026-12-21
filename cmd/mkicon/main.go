@@ -1,6 +1,7 @@
-// mkicon – ikona aplikace z původní hry pro sestavení: z APK (res/drawable-*/icon.png) vytvoří
-// zdroje pro Windows (.syso vedle main.go, go build je přibalí do .exe) a ikonu pro macOS (.icns
-// do Inotia3.app/Contents/Resources).
+// mkicon – ikona aplikace pro sestavení: logo hry (drak a nápis INOTIA z Title.png v APK) na tmavé
+// zaoblené desce ve stylu macOS. Ikona z APK (res/drawable-*/icon.png) má jen 96 px a odznak Com2uS Hub,
+// zvětšená byla rozmazaná. Vytvoří zdroje pro Windows (.syso vedle main.go, go build je přibalí do .exe)
+// a ikonu pro macOS (.icns do Inotia3.app/Contents/Resources).
 //
 //	go run ./cmd/mkicon [-icns Inotia3.icns] cesta/k/inotia3.apk
 package main
@@ -11,11 +12,12 @@ import (
 	"flag"
 	"fmt"
 	"image"
+	"image/color"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"github.com/tc-hib/winres"
 	"golang.org/x/image/draw"
@@ -38,19 +40,18 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	var icons []image.Image
-	for _, b := range assets.AppIcons() {
-		if img, err := png.Decode(bytes.NewReader(b)); err == nil {
-			icons = append(icons, img)
-		}
+	title, err := assets.Get("Title.png")
+	if err != nil {
+		log.Fatal(err)
 	}
-	if len(icons) == 0 {
-		log.Fatal("APK neobsahuje ikonu aplikace")
+	logo, err := png.Decode(bytes.NewReader(title))
+	if err != nil {
+		log.Fatal(err)
 	}
-	sort.Slice(icons, func(i, j int) bool { return icons[i].Bounds().Dx() < icons[j].Bounds().Dx() })
-	largest := icons[len(icons)-1]
+	master := makeIcon(logo)
+	icons := []image.Image{master}
 
-	// Windows: ikona v .syso (16–256 px; větší velikosti zvětšené z největší ikony v APK)
+	// Windows: ikona v .syso (16–256 px, zmenšené z ikony 1024 px)
 	var winIcons []image.Image
 	for _, size := range []int{16, 24, 32, 48, 64, 128, 256} {
 		winIcons = append(winIcons, scaled(icons, size))
@@ -84,7 +85,7 @@ func main() {
 	for _, entry := range []struct {
 		kind string
 		size int
-	}{{"icp5", 32}, {"icp6", 64}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512}} {
+	}{{"icp5", 32}, {"icp6", 64}, {"ic07", 128}, {"ic08", 256}, {"ic09", 512}, {"ic10", 1024}} {
 		var b bytes.Buffer
 		if err := png.Encode(&b, scaled(icons, entry.size)); err != nil {
 			log.Fatal(err)
@@ -100,7 +101,7 @@ func main() {
 	if err := os.WriteFile(*icns, file.Bytes(), 0o644); err != nil {
 		log.Fatal(err)
 	}
-	fmt.Println("zapsáno", *icns, "(největší ikona v APK:", largest.Bounds().Dx(), "px)")
+	fmt.Println("zapsáno", *icns)
 }
 
 // scaled vrátí ikonu velikosti size: přesnou z APK, jinak zmenšenou/zvětšenou nejbližší větší.
@@ -118,4 +119,53 @@ func scaled(icons []image.Image, size int) image.Image {
 	dst := image.NewNRGBA(image.Rect(0, 0, size, size))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), src, src.Bounds(), draw.Over, nil)
 	return dst
+}
+
+// makeIcon – ikona 1024 × 1024: deska 824 × 824 se zaoblenými rohy (mřížka ikon macOS), tmavý přechod se zlatou
+// září uprostřed a zlatým okrajem, na ní logo z Title.png (výřez 300 × 300 vlevo nahoře, oříznutý na neprůhledné
+// pixely) zvětšené do 720 × 720.
+func makeIcon(title image.Image) image.Image {
+	const size, inset, radius = 1024, 100, 185
+	out := image.NewNRGBA(image.Rect(0, 0, size, size))
+	lo, hi := float64(inset), float64(size-inset)
+	for y := 0; y < size; y++ {
+		for x := 0; x < size; x++ {
+			px, py := float64(x)+0.5, float64(y)+0.5
+			// vzdálenost od okraje zaobleného obdélníku (záporná uvnitř)
+			qx := math.Max(math.Max(lo+radius-px, px-(hi-radius)), 0)
+			qy := math.Max(math.Max(lo+radius-py, py-(hi-radius)), 0)
+			d := math.Hypot(qx, qy) - radius
+			if qx == 0 || qy == 0 {
+				d = math.Max(math.Max(lo-px, px-hi), math.Max(lo-py, py-hi))
+			}
+			a := math.Min(math.Max(0.5-d, 0), 1)
+			if a == 0 {
+				continue
+			}
+			t := (py - lo) / (hi - lo)
+			r, g, b := 44-30*t, 54-38*t, 66-46*t // přechod shora dolů
+			glow := math.Max(0, 1-math.Hypot(px-512, py-480)/420)
+			r, g, b = r+70*glow*glow, g+55*glow*glow, b+25*glow*glow
+			if d > -10 { // zlatý okraj
+				k := math.Min(1, (d+10)/4)
+				r, g, b = r+(230-r)*k*0.8, g+(200-g)*k*0.8, b+(120-b)*k*0.8
+			}
+			out.SetNRGBA(x, y, color.NRGBA{uint8(r), uint8(g), uint8(b), uint8(a * 255)})
+		}
+	}
+	crop := image.Rect(0, 0, 300, 300).Intersect(title.Bounds())
+	minX, minY, maxX, maxY := crop.Max.X, crop.Max.Y, crop.Min.X, crop.Min.Y
+	for y := crop.Min.Y; y < crop.Max.Y; y++ {
+		for x := crop.Min.X; x < crop.Max.X; x++ {
+			if _, _, _, a := title.At(x, y).RGBA(); a > 0x2000 {
+				minX, minY, maxX, maxY = min(minX, x), min(minY, y), max(maxX, x+1), max(maxY, y+1)
+			}
+		}
+	}
+	src := image.Rect(minX, minY, maxX, maxY)
+	k := math.Min(720/float64(src.Dx()), 720/float64(src.Dy()))
+	w, h := int(float64(src.Dx())*k), int(float64(src.Dy())*k)
+	dst := image.Rect((size-w)/2, (size-h)/2, (size+w)/2, (size+h)/2)
+	draw.CatmullRom.Scale(out, dst, title, src, draw.Over, nil)
+	return out
 }
