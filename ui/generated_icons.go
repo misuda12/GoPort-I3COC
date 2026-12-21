@@ -32,6 +32,7 @@ const (
 	ICO_BLEED                    // 9 × 9, ikona buffu: krvácení (kapka krve)
 	ICO_INFECTION                // 9 × 9, ikona buffu: infekce (zelený zárodek)
 	ICO_SLOT_BLOCKED             // W × W, obsazené políčko výbavy (druhá ruka u obouruční zbraně): tmavé X
+	ICO_GUIDE_ARROW              // 16 × 20, zlatá šipka dolů s tmavým okrajem (nápověda nad cílem na mapě), Alpha
 )
 
 // IcoState – stav ikony (co která ikona používá, je u ICO_*).
@@ -124,7 +125,7 @@ func DrawIco(dst *ebiten.Image, ico Icon, x, y int, st IcoState) int {
 		key.color, key.st.Color = color.RGBAModel.Convert(st.Color).(color.RGBA), nil
 	}
 	alpha := float32(1)
-	if ico == ICO_ARROW_UP || ico == ICO_ARROW_DOWN { // blikání průhledností až při kreslení obrázku
+	if ico == ICO_ARROW_UP || ico == ICO_ARROW_DOWN || ico == ICO_GUIDE_ARROW { // blikání průhledností až při kreslení obrázku
 		alpha, key.st.Alpha, st.Alpha = float32(st.Alpha)/255, 255, 255
 	}
 	cached, ok := icoCache[key]
@@ -347,6 +348,21 @@ func drawIco(dst *ebiten.Image, ico Icon, x, y int, st IcoState) int {
 		path.Close()
 		fill(&path, color.NRGBA{255, 220, 120, st.Alpha})
 		return 12
+	case ICO_GUIDE_ARROW:
+		var path vector.Path // dřík a hrot
+		path.MoveTo(fx+5, fy)
+		path.LineTo(fx+11, fy)
+		path.LineTo(fx+11, fy+10)
+		path.LineTo(fx+16, fy+10)
+		path.LineTo(fx+8, fy+20)
+		path.LineTo(fx, fy+10)
+		path.LineTo(fx+5, fy+10)
+		path.Close()
+		op := &vector.DrawPathOptions{AntiAlias: true}
+		op.ColorScale.ScaleWithColor(color.NRGBA{40, 25, 5, 230})
+		vector.StrokePath(dst, &path, &vector.StrokeOptions{Width: 3, LineJoin: vector.LineJoinRound}, op)
+		fill(&path, color.NRGBA{255, 205, 60, 255})
+		return 16
 	case ICO_UPGRADE:
 		var path vector.Path
 		path.MoveTo(fx, fy+5)

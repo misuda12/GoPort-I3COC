@@ -178,9 +178,10 @@ func (renderer *Renderer) CHAR_DrawEx(character *Char) *charImg {
 	if character.combat.dead || character.Action == ActDead {
 		step = min(character.Frame, len(animation.Frames)-1) // animace smrti (i z události) se zastaví na posledním snímku
 	}
-	// CHAR_DrawEx typ 2: paleta podle CHAR_GetPaletteID (MONDATA+29 / NPCINFO+7)
+	// CHAR_DrawEx typ 2 a CHARBOSS_DrawEx (typ 5 – bossové a jejich pomocníci, např. Aela's Snake):
+	// paleta podle CHAR_GetPaletteID (MONDATA+29 / NPCINFO+7)
 	var pal *res.Palette
-	if character.displayType == 2 {
+	if character.displayType == 2 || character.displayType == 5 {
 		if id := character.CHAR_GetPaletteID(); id >= 0 {
 			pal, _ = pack.Palette(id)
 		}

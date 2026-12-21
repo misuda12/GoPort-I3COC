@@ -429,6 +429,39 @@ func TestSummonGolem(t *testing.T) {
 	}
 }
 
+// TestGolemFollowsMapChange – golem hráče jde přechodem na novou mapu, stojí u hráče a zbývající čas
+// vyvolání ani odpočet dovednosti se nezmění.
+func TestGolemFollowsMapChange(t *testing.T) {
+	world := newTestWorld(t, 2, 12, 20)
+	player := world.PLAYER_pActivePlayer
+	player.Skills[ActSummonGolem] = 6
+	world.CHAR_Act_Summon(player, 0)
+	player.skillCD[ActSummonGolem] = 500
+	var g *Char
+	for _, character := range world.CHARSYSTEM_pPool {
+		if character.summoner == player {
+			g = character
+		}
+	}
+	tick(world, 10)
+	left := g.CHAR_FindCharState(StateSummoned).Time
+	if err := world.GAMEPLAY_GoMapLink(&res.MapLink{A: 10, B: 10, Target: 2 | 4<<10}); err != nil {
+		t.Fatal(err)
+	}
+	if !world.CHARSYSTEM_IsInPool(g) || g.removed {
+		t.Fatal("golem zůstal na staré mapě")
+	}
+	if d := MATH_Abs(g.X-player.X) + MATH_Abs(g.Y-player.Y); d > 64 {
+		t.Errorf("golem je %d px od hráče", d)
+	}
+	if state := g.CHAR_FindCharState(StateSummoned); state == nil || state.Time != left {
+		t.Errorf("čas vyvolání se změnil: %d → %+v", left, state)
+	}
+	if player.skillCD[ActSummonGolem] != 490 {
+		t.Errorf("odpočet dovednosti %d, čekáno 490", player.skillCD[ActSummonGolem])
+	}
+}
+
 func TestAppraisalQuest(t *testing.T) {
 	world := newTestWorld(t, 0, 7, 5)
 	world.QUESTSYSTEM_ChangeQuestState(3, QuestActive) // Unidentified Item: dostaneš dýku a 50 zlatých
@@ -2497,4 +2530,77 @@ func TestCompanionAroundPlayer(t *testing.T) {
 	if tried == 0 {
 		t.Fatal("žádné volné místo")
 	}
+}
+
+// TestCompanionFollowsTrail – společník jde za hráčem po jeho stopě (zatáčka do L): nikdy se neotočí
+// zpět, po zastavení hráče dojde na své místo (24 px po stopě) a stojí.
+func TestCompanionFollowsTrail(t *testing.T) {
+	world := newTestWorld(t, 0, 10, 20)
+	player := world.PLAYER_pActivePlayer
+	mate := world.DebugAddCompanion(76, 20)
+	free := func(x, y int) bool {
+		for dx := -32; dx <= 104; dx += 8 {
+			for dy := -8; dy <= 104; dy += 8 {
+				if world.MAP_IsBlockingByPixel(x+dx, y+dy) {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	for ty := 2; ty < world.Map.H-10; ty++ {
+		for tx := 4; tx < world.Map.W-10; tx++ {
+			px, py := tx*16+8, ty*16+8
+			if !free(px, py) {
+				continue
+			}
+			world.CHARSYSTEM_pPool = []*Char{player, mate}
+			player.X, player.Y, player.PX, player.PY = px, py, px, py
+			mate.X, mate.Y, mate.PX, mate.PY = px-24, py, px-24, py
+			world.trail = nil
+			prev := -1
+			step := func(dir int) {
+				x, y := mate.X, mate.Y
+				world.GAMESTATE_ProcessPlay(Input{Dir: dir, Skill: -1})
+				d := -1
+				switch {
+				case mate.X > x:
+					d = DirRight
+				case mate.X < x:
+					d = DirLeft
+				case mate.Y > y:
+					d = DirDown
+				case mate.Y < y:
+					d = DirUp
+				}
+				if d >= 0 && prev >= 0 && d == (prev+2)%4 {
+					t.Fatalf("společník se otočil zpět (%d → %d) na %d,%d", prev, d, mate.X, mate.Y)
+				}
+				if d >= 0 {
+					prev = d
+				}
+			}
+			for i := 0; i < 12; i++ {
+				step(DirRight)
+			}
+			for i := 0; i < 12; i++ {
+				step(DirDown)
+			}
+			for i := 0; i < 20; i++ {
+				step(-1)
+			}
+			x, y := mate.X, mate.Y
+			if d := MATH_Abs(x-player.X) + MATH_Abs(y-player.Y); d > 40 {
+				t.Fatalf("společník zůstal %d px od hráče", d)
+			}
+			for i := 0; i < 20; i++ {
+				step(-1)
+			}
+			if mate.X != x || mate.Y != y || mate.Action == ActWalk {
+				t.Fatal("společník po zastavení přešlapuje")
+			}
+			return
+		}
+	}
+	t.Skip("žádné volné místo")
 }

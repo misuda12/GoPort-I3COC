@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"slices"
 	"strings"
 
@@ -374,13 +375,20 @@ func (menu *invMenu) drawSlot(app *App, screen *ebiten.Image, world *game.World,
 	ui.FillRect(screen, rect.X, rect.Y, rect.W, rect.H, bg)
 	if item != nil {
 		size := float64(min(min(rect.W, rect.H)-2, 32))
-		app.UI.DrawItemIcon(screen, world.ITEM_GetIconImage(item), float64(rect.X)+(float64(rect.W)-size)/2, float64(rect.Y)+(float64(rect.H)-size)/2, size, 0, false)
+		cd := world.ItemCooldown(item.ID) // lektvary a svitky oživení: odpočet jako na liště
+		app.UI.DrawItemIcon(screen, world.ITEM_GetIconImage(item), float64(rect.X)+(float64(rect.W)-size)/2, float64(rect.Y)+(float64(rect.H)-size)/2, size, 0, cd > 0)
 		if world.ITEMSYSTEM_IsStackable(item.ID) && item.Count > 1 {
 			app.UI.TextShadow(screen, fmt.Sprint(item.Count), rect.X+rect.W, rect.Y+rect.H-9, 8, ui.White, ui.AlignRight, true)
+		}
+		if cd > 0 {
+			app.UI.TextShadow(screen, fmt.Sprint((cd+14)/15), rect.X+rect.W/2, rect.Y+rect.H/2-7, 12, ui.Yellow, ui.AlignCenter, true)
 		}
 	}
 	if focus {
 		ui.StrokeRect(screen, rect, ui.Yellow)
+	}
+	if item != nil && world.TutorialAppraise(item) {
+		drawTutorialFrame(app, screen, rect)
 	}
 }
 
@@ -584,6 +592,39 @@ func (menu *shopMenu) item(world *game.World, i int) *game.Item {
 
 func shopRowRect(i int) ui.Rect { return ui.Rect{X: 14, Y: 46 + 20*i, W: 250, H: 19} }
 
+// tutorialPulse – fáze pulzování nápověd pro nové hráče: 0 → 1 → 0 za 50 snímků.
+func tutorialPulse(app *App) float64 {
+	return (1 - math.Cos(2*math.Pi*float64(app.Frame%50)/50)) / 2
+}
+
+// tutorialGold – barva od from ke zlaté podle fáze p.
+func tutorialGold(from color.Color, p float64) color.NRGBA {
+	c := color.NRGBAModel.Convert(from).(color.NRGBA)
+	mix := func(a, b uint8) uint8 { return uint8(float64(a) + (float64(b)-float64(a))*p) }
+	return color.NRGBA{mix(c.R, 255), mix(c.G, 205), mix(c.B, 60), 255}
+}
+
+// drawTutorialFrame – pulzující zlatý rámeček kolem předmětu, který má hráč použít (nápověda úkolu).
+func drawTutorialFrame(app *App, screen *ebiten.Image, rect ui.Rect) {
+	p := tutorialPulse(app)
+	c := color.NRGBA{255, 205, 60, uint8(120 + 135*p)}
+	grow := int(2 * p)
+	ui.StrokeRect(screen, ui.Rect{X: rect.X - 1 - grow, Y: rect.Y - 1 - grow, W: rect.W + 2 + 2*grow, H: rect.H + 2 + 2*grow}, c)
+	ui.StrokeRect(screen, ui.Rect{X: rect.X - grow, Y: rect.Y - grow, W: rect.W + 2*grow, H: rect.H + 2*grow}, c)
+}
+
+// drawScrollArrows – blikající šipky nad prvním a pod posledním řádkem seznamu, když jsou nad nebo pod
+// viditelnou částí (top = první zobrazená položka, rows viditelných z n) další položky.
+func drawScrollArrows(app *App, screen *ebiten.Image, first, last ui.Rect, top, rows, n int) {
+	ax, blink := first.X+first.W/2-6, ui.IcoState{Alpha: uint8(160 + 95*(app.Frame/4%2))}
+	if top > 0 {
+		ui.DrawIco(screen, ui.ICO_ARROW_UP, ax, first.Y-10, blink)
+	}
+	if top+rows < n {
+		ui.DrawIco(screen, ui.ICO_ARROW_DOWN, ax, last.Y+last.H+1, blink)
+	}
+}
+
 func (menu *shopMenu) update(app *App, scene *gameScene) bool {
 	world := scene.session.World
 	if world.PopupMsg != nil {
@@ -674,11 +715,17 @@ func (menu *shopMenu) draw(app *App, scene *gameScene, screen *ebiten.Image) {
 	fillScreen(screen, color.NRGBA{0, 0, 0, 200})
 	ui.RoundRect(screen, 6, 14, ScreenW-12, ScreenH-28)
 	for i, t := range []string{"Buy", "Sell"} {
-		c := ui.Gray
+		var c color.Color = ui.Gray
 		if (i == 1) == menu.sell {
 			c = ui.Yellow
 		}
-		gui.Text(screen, t, 48+76*i, 18, 14, c, ui.AlignCenter, true)
+		size, y := 14.0, 18.0
+		if i == 1 && !menu.sell && world.TutorialAppraise(nil) { // nápověda: neoceněná dýka se oceňuje v Sell
+			p := tutorialPulse(app)
+			size, c = 14*(1+0.25*p), tutorialGold(c, p)
+			y -= 2 * p // zvětšuje se kolem středu
+		}
+		gui.Text(screen, t, 48+76*i, int(y), size, c, ui.AlignCenter, true)
 	}
 	gui.Text(screen, world.CHAR_GetName(menu.shop.NPC), ScreenW-16, 19, 11, ui.White, ui.AlignRight, true)
 	if m := menu.shop.Markup; m != 0 && m != 100 && !menu.sell { // pouliční prodavač: jeho ceny proti městu
@@ -695,6 +742,9 @@ func (menu *shopMenu) draw(app *App, scene *gameScene, screen *ebiten.Image) {
 		rowRect := shopRowRect(r)
 		if i == menu.focus {
 			ui.FillRect(screen, rowRect.X, rowRect.Y, rowRect.W, rowRect.H, color.NRGBA{255, 220, 150, 50})
+		}
+		if menu.sell && world.TutorialAppraise(item) { // nápověda: tuhle dýku ocenit
+			drawTutorialFrame(app, screen, rowRect)
 		}
 		gui.DrawIcon(screen, world.ITEM_GetIconImage(item), rowRect.X+2, rowRect.Y+1, 1, 0)
 		name := world.ITEMSYSTEM_GetSimpleNameEx(item)
@@ -720,15 +770,7 @@ func (menu *shopMenu) draw(app *App, scene *gameScene, screen *ebiten.Image) {
 	if n == 0 {
 		gui.Text(screen, "Nothing here.", 140, 120, 12, ui.Gray, ui.AlignCenter, false)
 	}
-	// šipky: nad nebo pod seznamem jsou další položky
-	first, last := shopRowRect(0), shopRowRect(shopRows-1)
-	ax, blink := first.X+first.W/2-6, ui.IcoState{Alpha: uint8(160 + 95*(app.Frame/4%2))}
-	if menu.scroll > 0 {
-		ui.DrawIco(screen, ui.ICO_ARROW_UP, ax, first.Y-10, blink)
-	}
-	if menu.scroll+shopRows < n {
-		ui.DrawIco(screen, ui.ICO_ARROW_DOWN, ax, last.Y+last.H+1, blink)
-	}
+	drawScrollArrows(app, screen, shopRowRect(0), shopRowRect(shopRows-1), menu.scroll, shopRows, n)
 	// popis
 	x, y := 278, 46
 	if item := menu.item(world, menu.focus); item != nil {
@@ -962,6 +1004,7 @@ func (menu *mixMenu) draw(app *App, scene *gameScene, screen *ebiten.Image) {
 		menu.drawPick(app, scene, screen)
 		return
 	}
+	drawScrollArrows(app, screen, shopRowRect(0), shopRowRect(shopRows-1), menu.scroll, shopRows, len(rs))
 	for r := 0; r < shopRows && menu.scroll+r < len(rs); r++ {
 		i := menu.scroll + r
 		rowRect := shopRowRect(r)
@@ -1022,6 +1065,7 @@ func (menu *mixMenu) drawPick(app *App, scene *gameScene, screen *ebiten.Image) 
 	cs := world.SpecialCandidates()
 	top := max(0, menu.pfocus-shopRows+1)
 	gui.Text(screen, "Choose the weapon or armor to imbue with Chaos Mana", ScreenW/2+40, 21, 11, ui.White, ui.AlignCenter, false)
+	drawScrollArrows(app, screen, shopRowRect(0), shopRowRect(shopRows-1), top, shopRows, len(cs))
 	for r := 0; r < shopRows && top+r < len(cs); r++ {
 		i := top + r
 		rowRect := shopRowRect(r)
@@ -1129,6 +1173,7 @@ func (menu *bestiaryMenu) draw(app *App, scene *gameScene, screen *ebiten.Image)
 		return
 	}
 	menu.focus = min(menu.focus, len(ids)-1)
+	drawScrollArrows(app, screen, shopRowRect(0), shopRowRect(shopRows-1), menu.scroll, shopRows, len(ids))
 	for r := 0; r < shopRows && menu.scroll+r < len(ids); r++ {
 		i := menu.scroll + r
 		rowRect := shopRowRect(r)
@@ -1252,19 +1297,30 @@ func (menu *invMenu) drawBuffList(app *App, scene *gameScene, screen *ebiten.Ima
 			gui.DrawRegion(screen, 3, ui.BuffIconPiece(d.Icon), x, y, ui.PartOpts{Scale: 2})
 		}
 	}
-	// ikona hned u okraje okna, jméno a čas zprava doleva vedle ní, účinky pod tím (zarovnané doprava, nic se nezkracuje)
+	// ikona hned u okraje okna, jméno a čas zprava doleva vedle ní, účinky pod tím (zarovnané doprava, nic se nezkracuje).
+	// Když se text vlevo od panelu nevejde (Auto UI size – úzký okraj), zalomí se na víc řádků; seznam smí
+	// pokračovat až ke spodnímu okraji obrazovky, ne jen panelu.
 	ix := space.ox - 4 - 18
+	width := float64(ix - 5 - 3)
 	y := space.oy + 14
+	effect := color.NRGBA{190, 200, 170, 255}
 	for _, d := range list {
-		h := 32 + 10*len(d.Lines)
-		if y+h > space.oy+ScreenH-14 {
+		name := gui.Wrap(d.Name, width-4, 10) // tučné písmo je o něco širší
+		var lines []string
+		for _, l := range d.Lines {
+			lines = append(lines, gui.Wrap(l, width+20, 8)...) // účinky končí až u pravého okraje ikony
+		}
+		h := 19 + 13*len(name) + 10*len(lines)
+		if y+h > ViewH-4 {
 			break
 		}
 		icon(d, ix, y+6)
-		gui.TextShadow(screen, d.Name, ix-5, y+4, 10, ui.White, ui.AlignRight, true)
-		gui.TextShadow(screen, clock(d), ix-5, y+17, 9, ui.Gray, ui.AlignRight, false)
-		for i, l := range d.Lines {
-			gui.TextShadow(screen, l, ix+18, y+29+10*i, 8, color.NRGBA{190, 200, 170, 255}, ui.AlignRight, false)
+		for i, l := range name {
+			gui.TextShadow(screen, l, ix-5, y+4+13*i, 10, ui.White, ui.AlignRight, true)
+		}
+		gui.TextShadow(screen, clock(d), ix-5, y+4+13*len(name), 9, ui.Gray, ui.AlignRight, false)
+		for i, l := range lines {
+			gui.TextShadow(screen, l, ix+18, y+16+13*len(name)+10*i, 8, effect, ui.AlignRight, false)
 		}
 		y += h + 3
 	}

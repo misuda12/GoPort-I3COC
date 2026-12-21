@@ -342,20 +342,6 @@ func (scene *gameScene) Update(app *App) error {
 		app.SetScene(newViewerScene(app, scene))
 		return nil
 	}
-	if debugMode { // ladění: skok na jinou mapu
-		d := 0
-		if inpututil.IsKeyJustPressed(ebiten.KeyPageDown) {
-			d++
-		}
-		if inpututil.IsKeyJustPressed(ebiten.KeyPageUp) {
-			d--
-		}
-		if d != 0 {
-			n := app.Res.Maps.Len()
-			world.MAP_Load((world.MAP_nID + d + n) % n)
-			world.PlacePlayer(world.Map.W/2, world.Map.H/2)
-		}
-	}
 	if d := scene.inputDir(); d >= 0 && scene.tapDir < 0 {
 		scene.tapDir = d // krátké ťuknutí mezi dvěma ticky nesmí zapadnout
 	}
@@ -534,6 +520,11 @@ func (scene *gameScene) Draw(app *App, screen *ebiten.Image) {
 				x, y := member.X+int(scene.renderer.OX), member.Y+int(scene.renderer.OY)
 				gui.TextShadow(dst, world.CHAR_GetName(member), x, y-30, 9, color.RGBA{255, 180, 160, 255}, ui.AlignCenter, true)
 			}
+		}
+		if machine := world.TutorialFusionTarget(); machine != nil { // nápověda úkolu Handmade Item 2: k Fusion Machine
+			bob := int(4 * tutorialPulse(app))
+			x, y := machine.X+int(scene.renderer.OX), machine.Y+int(scene.renderer.OY)
+			ui.DrawIco(dst, ui.ICO_GUIDE_ARROW, x-8, y-58+bob, ui.IcoState{Alpha: 255})
 		}
 		for _, mapItem := range world.MAPITEMSYSTEM_pPool {
 			x, y := mapItem.X+int(scene.renderer.OX), mapItem.Y+int(scene.renderer.OY)
@@ -976,10 +967,7 @@ func (scene *gameScene) drawHotbar(app *App, screen *ebiten.Image) {
 		if act >= game.ShortcutItem {
 			id := act - game.ShortcutItem
 			n := world.INVEN_GetItemCount(id)
-			cd := 0
-			if world.ITEMSYSTEM_IsPotion(id) {
-				cd = world.PotionCooldown()
-			}
+			cd := world.ItemCooldown(id)
 			gui.DrawIconEx(screen, world.ItemIcon(id), rect.X+rect.W/2-11, rect.Y+rect.H/2-11, 1.4, 1, n == 0 || cd > 0)
 			gui.TextShadow(screen, fmt.Sprint(n), rect.X+rect.W, rect.Y+rect.H-10, 8, countColor, ui.AlignRight, true)
 			slotKey(i)
@@ -1008,7 +996,7 @@ func (scene *gameScene) drawHotbar(app *App, screen *ebiten.Image) {
 		rect := potionRect(k)
 		ui.DrawIco(screen, ui.ICO_RING, rect.X, rect.Y, ui.IcoState{W: rect.W})
 		n := world.INVEN_GetItemCount(id)
-		cd := world.PotionCooldown()
+		cd := world.ItemCooldown(id)
 		gui.DrawIconEx(screen, world.ItemIcon(id), rect.X+rect.W/2-11, rect.Y+rect.H/2-11, 1.4, 1, n == 0 || cd > 0)
 		gui.TextShadow(screen, fmt.Sprint(n), rect.X+rect.W, rect.Y+rect.H-10, 8, countColor, ui.AlignRight, true)
 		gui.TextShadow(screen, input.SlotName(input.Potion1+input.Action(k)), rect.X+1, rect.Y-2, 8, ui.Yellow, ui.AlignLeft, true)

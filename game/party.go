@@ -157,6 +157,26 @@ func (world *World) placeParty() {
 		character.hidden = false
 		world.CHARSYSTEM_Add(character)
 	}
+	for _, character := range world.CHARSYSTEM_pPool { // vyvolaní pomocníci (golem) vedle hráče
+		if world.partySummon(character) {
+			x, y, ok := world.CHAR_FindCharacterLocation(player, character, (player.Dir+1)%4, 16, 48)
+			if !ok {
+				x, y = player.X, player.Y
+			}
+			character.X, character.Y, character.PX, character.PY = x, y, x, y
+			character.combat.homeX, character.combat.homeY = x, y
+			character.Dir = player.Dir
+		}
+	}
+}
+
+// partySummon – živá vyvolaná postava (golem) hráče nebo člena družiny.
+func (world *World) partySummon(character *Char) bool {
+	if character == nil || character.removed || !character.Alive() || character.summoner == nil || character.summoner.Dead() ||
+		character.CHAR_FindCharState(StateSummoned) == nil {
+		return false
+	}
+	return character.summoner == world.PLAYER_pActivePlayer || world.inParty(character.summoner)
 }
 
 // ---------- část bez hrdiny (příkazy 54 / 55: za ??? v prologu a ve vzpomínkách) ----------
@@ -223,6 +243,7 @@ func (world *World) partyAI(character *Char) {
 	if player == nil || character == player {
 		return
 	}
+	world.updateTrail() // i během boje, aby stopa po něm navazovala
 	combat := &character.combat
 	target := combat.target
 	if target != nil && (!target.Alive() || target.Hidden() || !character.CHAR_IsHostile(target)) {
@@ -281,6 +302,9 @@ func (world *World) partyAI(character *Char) {
 		world.CHAR_MoveToTarget(character, target.X, target.Y, speed)
 		return
 	}
+	if world.followTrail(character, speed) {
+		return
+	}
 	// CHAR_Follow: drží se do 2 dlaždic od hlavní postavy, při velké vzdálenosti se přenese
 	dx, dy := player.X-character.X, player.Y-character.Y
 	d := max(MATH_Abs(dx), MATH_Abs(dy))
@@ -307,6 +331,129 @@ func (world *World) partyAI(character *Char) {
 			character.Action, character.Frame = ActStand, 0
 		}
 	}
+}
+
+// trailGap – rozestup členů družiny na stopě hráče (px po stopě; první člen 24 px za hráčem, další po 24 px).
+const (
+	trailGap = 24
+	trailMax = 512
+)
+
+// updateTrail – jednou za tick přidá polohu ovládané postavy na konec stopy. Skok (přechod, teleport,
+// Raging Charge), jiná mapa nebo jiná ovládaná postava stopu začnou znovu.
+func (world *World) updateTrail() {
+	player := world.PLAYER_pActivePlayer
+	if world.trailTick == world.Tick && len(world.trail) > 0 || player == nil {
+		return
+	}
+	world.trailTick = world.Tick
+	p := [2]int{player.X, player.Y}
+	if world.trailOwner != player || world.trailMap != world.MAP_nID {
+		world.trail, world.trailOwner, world.trailMap = world.trail[:0], player, world.MAP_nID
+	}
+	if n := len(world.trail); n > 0 {
+		last := world.trail[n-1]
+		if last == p {
+			return
+		}
+		if MATH_Abs(last[0]-p[0])+MATH_Abs(last[1]-p[1]) > 16 {
+			world.trail = world.trail[:0]
+		}
+	}
+	if len(world.trail) >= trailMax {
+		world.trail = append(world.trail[:0], world.trail[trailMax/4:]...)
+	}
+	world.trail = append(world.trail, p)
+}
+
+// followTrail – port (místo CHAR_Follow): člen družiny (i vyvolaný golem) jde po stopě ovládané postavy na své
+// místo v řadě. Stopa vede jen tudy, kudy hráč prošel, takže člen neuvízne u zdí ani nepřešlapuje mezi dvěma
+// stejně dlouhými cestami; na místě zastaví. Vrací false, když člen na stopě není (po boji, po přechodu) –
+// pak se vrací k hráči hledáním cesty, dokud stopu nenajde.
+func (world *World) followTrail(character *Char, speed int) bool {
+	world.updateTrail()
+	trail, player := world.trail, world.PLAYER_pActivePlayer
+	if len(trail) < 2 {
+		return false
+	}
+	order := 1 // pořadí v řadě: živí členové družiny před ním, vyvolaní za celou družinou
+	for _, member := range world.PARTY_pChar {
+		if member == character {
+			break
+		}
+		if member != player && member.Alive() && !member.removed {
+			order++
+		}
+	}
+	// cílové místo: trailGap × pořadí px po stopě za hráčem
+	ti, acc := len(trail)-1, 0
+	for ; ti > 0 && acc < trailGap*order; ti-- {
+		acc += MATH_Abs(trail[ti][0]-trail[ti-1][0]) + MATH_Abs(trail[ti][1]-trail[ti-1][1])
+	}
+	// kde na stopě člen je: nejbližší bod do 12 px (při shodě novější)
+	mi, best := -1, 12
+	for i, p := range trail {
+		if d := MATH_Abs(p[0]-character.X) + MATH_Abs(p[1]-character.Y); d <= best {
+			mi, best = i, d
+		}
+	}
+	if mi < 0 {
+		return false
+	}
+	if mi >= ti { // na svém místě (nebo blíž, hráč se otočil): stojí
+		if character.Action == ActWalk {
+			character.Action, character.Frame = ActStand, 0
+		}
+		return true
+	}
+	// zaostává o víc než dvě místa: dohání o polovinu rychleji
+	if behind := MATH_Abs(trail[ti][0]-character.X) + MATH_Abs(trail[ti][1]-character.Y); behind > 2*trailGap {
+		speed += speed / 2
+	}
+	x, y, dir := character.X, character.Y, character.Dir
+	for k := mi + 1; speed > 0; { // vždy k dalšímu bodu (nikdy zpět k bližšímu staršímu)
+		dx, dy := trail[k][0]-x, trail[k][1]-y
+		if dx == 0 && dy == 0 {
+			if k >= ti {
+				break
+			}
+			k++
+			continue
+		}
+		if MATH_Abs(dx) >= MATH_Abs(dy) {
+			s := min(MATH_Abs(dx), speed)
+			x += sign(dx) * s
+			dir = DirRight
+			if dx < 0 {
+				dir = DirLeft
+			}
+			speed -= s
+		} else {
+			s := min(MATH_Abs(dy), speed)
+			y += sign(dy) * s
+			dir = DirDown
+			if dy < 0 {
+				dir = DirUp
+			}
+			speed -= s
+		}
+	}
+	if x == character.X && y == character.Y {
+		if character.Action == ActWalk {
+			character.Action, character.Frame = ActStand, 0
+		}
+		return true
+	}
+	// na stopu vstoupila cizí postava (příšera, NPC): obejde ji hledáním cesty
+	if blocker := world.CHARSYSTEM_GetCharacterBlock(character, x, y); blocker != nil && blocker != player &&
+		!world.inParty(blocker) && !world.partySummon(blocker) {
+		return false
+	}
+	character.X, character.Y, character.Dir = x, y, dir
+	if character.Action != ActWalk {
+		character.Action, character.Frame = ActWalk, 0
+	}
+	return true
 }
 
 // aiSkill – vhodná naučená aktivní dovednost (heal = léčivá na spojence), −1 = žádná.

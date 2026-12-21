@@ -35,6 +35,7 @@ const (
 	ItemRestoration = 878 // Restoration Potion (CHAR_ProcessFreeWill)
 
 	potionCooldown = 180 // CHECKTIME_nPotionTick (ticky)
+	reviveCooldown = 180 // port: svitky oživení 347/647 mají vlastní odpočet (originál žádný)
 	buffCooldown   = 15  // CHECKTIME_nBuffItemTick
 
 	AttrMagicDefense = 15
@@ -661,6 +662,9 @@ func (world *World) CHAR_UseItem(target *Char, b, s int) string {
 		world.INVEN_RemoveItem(b, s, 1)
 		return "Status points have been reset."
 	case 347, 647: // svitek oživení (10 % / 100 %) – CHAR_ProcessReviveScroll
+		if world.Tick < world.CHECKTIME_nReviveTick {
+			return "You cannot use a scroll yet."
+		}
 		dead := world.CHAR_FindReviveTarget()
 		if dead == nil {
 			return res.CleanText(world.Res.Text.Get(world.Res.Game.T("SYMBOL").U16(113, 0)))
@@ -670,6 +674,7 @@ func (world *World) CHAR_UseItem(target *Char, b, s int) string {
 			pct = 100
 		}
 		world.CHARSYSTEM_Revive(dead, pct)
+		world.CHECKTIME_nReviveTick = world.Tick + reviveCooldown
 		world.INVEN_RemoveItem(b, s, 1)
 		return ""
 	case 949: // CHAR_ProcessLuckPotion: odhalí štěstí (LUK se jinak nikde neukazuje)
@@ -786,8 +791,17 @@ func (world *World) CHAR_ProcessShortcut(id int) string {
 	return world.UseItem(b, s)
 }
 
-// PotionCooldown – zbývající ticky do dalšího lektvaru.
-func (world *World) PotionCooldown() int { return max(world.CHECKTIME_nPotionTick-world.Tick, 0) }
+// ItemCooldown – zbývající ticky, než jde předmět znovu použít: léčivé lektvary sdílejí CHECKTIME_nPotionTick,
+// svitky oživení mají vlastní odpočet, ostatní žádný.
+func (world *World) ItemCooldown(id int) int {
+	switch {
+	case world.ITEMSYSTEM_IsPotion(id):
+		return max(world.CHECKTIME_nPotionTick-world.Tick, 0)
+	case id == 347 || id == 647:
+		return max(world.CHECKTIME_nReviveTick-world.Tick, 0)
+	}
+	return 0
+}
 
 // CHAR_ProcessSkillBook – zvýší zvládnutou dovednost nad maximum (až o SKILLTRAIN+6 úrovní).
 func (world *World) CHAR_ProcessSkillBook(character *Char, b, s int) string {

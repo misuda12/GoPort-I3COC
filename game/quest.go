@@ -27,6 +27,45 @@ func (world *World) QUESTSYSTEM_GetState(q int) int {
 // u16 počet, u8 maska tříd. QUESTDROP (5 B): u16 příšera, u16 předmět, u8 šance %.
 // QUESTGEN (10 B): u16 úkol, u8 druh (0 příšera, jinak NPC), u16 ID, u16 mapa, u8 x, u8 y.
 
+// Nápovědy pro nové hráče (port): Unidentified Item (úkol 3) – v obchodě bliká karta Sell a dýka k ocenění;
+// Handmade Item 2 (úkol 25) – nad Fusion Machine (NPC 361) je šipka.
+const (
+	QuestTutorialAppraise = 3
+	QuestTutorialFusion   = 25
+	NPCFusionMachine      = 361
+)
+
+// TutorialAppraise – běží úkol na ocenění a hráč má ještě neoceněnou dýku (item nil = jakoukoli).
+func (world *World) TutorialAppraise(item *Item) bool {
+	if world.QUESTSYSTEM_GetState(QuestTutorialAppraise) != QuestActive {
+		return false
+	}
+	if item != nil {
+		return item.ID == 34 && world.ITEM_IsRealBroken(item)
+	}
+	for b := 0; b < NumBags; b++ {
+		for _, it := range world.Inventory.Slots[b] {
+			if it != nil && it.ID == 34 && world.ITEM_IsRealBroken(it) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TutorialFusionTarget – Fusion Machine na mapě, nad kterou má být šipka (nil = žádná).
+func (world *World) TutorialFusionTarget() *Char {
+	if world.QUESTSYSTEM_GetState(QuestTutorialFusion) != QuestActive {
+		return nil
+	}
+	for _, character := range world.CHARSYSTEM_pPool {
+		if character.Kind == KindNPC && character.Data == NPCFusionMachine && !character.removed && !character.hidden {
+			return character
+		}
+	}
+	return nil
+}
+
 // QuestReview – úkol „Write a Review“ (vede na web obchodu – ve hře není). Typ 7 (QUESTINFO+12) mají
 // i úkoly z příběhu (Warrior Emblem, The Truth Behind the Enemy, Missing Lydia 2…), proto podle ID.
 const QuestReview = 297

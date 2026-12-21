@@ -285,6 +285,17 @@ func (world *World) DEALSYSTEM_MakeSaleList(npc *Char) *Shop {
 		}
 		if !have {
 			static = append(static, world.vendorMaterials(max(world.Res.Game.T("MAPINFO").U8(max(world.MAP_nID, 0), 5), npc.Level))...)
+			// suroviny rozházené mezi výbavu (ne všechny na konci); ostatní zboží zůstává na svém místě
+			var slots []int
+			for i, entry := range static {
+				if world.ClassFlags(entry.It.ID)&1 != 0 || world.ItemClass(entry.It.ID) == 30 {
+					slots = append(slots, i)
+				}
+			}
+			for i := len(slots) - 1; i > 0; i-- {
+				j := MATH_GetRandom(0, i)
+				static[slots[i]], static[slots[j]] = static[slots[j]], static[slots[i]]
+			}
 		}
 	}
 	world.shopStatic[npc.Data] = static

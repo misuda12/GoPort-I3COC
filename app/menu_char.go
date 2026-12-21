@@ -567,10 +567,11 @@ func (menu *mercPick) update(app *App, scene *gameScene) bool {
 	}
 	menu.focus = min(menu.focus, n-1)
 	ok := input.MenuOK()
-	for r := 0; r < shopRows && r < n; r++ {
+	top := max(0, menu.focus-shopRows+1)
+	for r := 0; r < shopRows && top+r < n; r++ {
 		if clicked(shopRowRect(r)) {
-			ok = menu.focus == r
-			menu.focus = r
+			ok = menu.focus == top+r
+			menu.focus = top + r
 		}
 	}
 	if ok {
@@ -589,13 +590,16 @@ func (menu *mercPick) draw(app *App, scene *gameScene, screen *ebiten.Image) {
 	gui.Text(screen, "Recruit Mercenary", 80, 18, 14, ui.Yellow, ui.AlignCenter, true)
 	gui.Text(screen, world.TextData(25), ScreenW/2+60, 21, 11, ui.White, ui.AlignCenter, false)
 	seals := world.MercSeals()
-	for r := 0; r < shopRows && r < len(seals); r++ {
+	top := max(0, menu.focus-shopRows+1)
+	drawScrollArrows(app, screen, shopRowRect(0), shopRowRect(shopRows-1), top, shopRows, len(seals))
+	for r := 0; r < shopRows && top+r < len(seals); r++ {
+		i := top + r
 		rowRect := shopRowRect(r)
-		if r == menu.focus {
+		if i == menu.focus {
 			ui.FillRect(screen, rowRect.X, rowRect.Y, rowRect.W, rowRect.H, color.NRGBA{255, 220, 150, 50})
 		}
-		gui.DrawIcon(screen, world.ITEM_GetIconImage(seals[r]), rowRect.X+2, rowRect.Y+1, 1, 0)
-		gui.Text(screen, world.ITEMSYSTEM_GetSimpleNameEx(seals[r]), rowRect.X+22, rowRect.Y+3, 11, ui.White, ui.AlignLeft, false)
+		gui.DrawIcon(screen, world.ITEM_GetIconImage(seals[i]), rowRect.X+2, rowRect.Y+1, 1, 0)
+		gui.Text(screen, world.ITEMSYSTEM_GetSimpleNameEx(seals[i]), rowRect.X+22, rowRect.Y+3, 11, ui.White, ui.AlignLeft, false)
 	}
 	if menu.focus < len(seals) {
 		item := seals[menu.focus]

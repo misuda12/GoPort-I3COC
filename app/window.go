@@ -693,8 +693,14 @@ func drawQuestLog(app *App, scene *gameScene, screen *ebiten.Image, focus int) {
 		gui.Text(screen, "No active quests.", ScreenW/2, 120, 12, ui.Gray, ui.AlignCenter, false)
 		return
 	}
+	const rows = 13 // řádků úkolů pod sebou (44 + 18 × 13 = 278)
+	top := min(max(0, focus-rows+1), max(len(qs)-rows, 0))
+	drawScrollArrows(app, screen, ui.Rect{X: 14, Y: 44, W: 170, H: 17}, ui.Rect{X: 14, Y: 44 + 18*(rows-1), W: 170, H: 17}, top, rows, len(qs))
 	for i, q := range qs {
-		rect := ui.Rect{X: 14, Y: 44 + 18*i, W: 170, H: 17}
+		if i < top || i >= top+rows {
+			continue
+		}
+		rect := ui.Rect{X: 14, Y: 44 + 18*(i-top), W: 170, H: 17}
 		if i == focus {
 			ui.FillRect(screen, rect.X, rect.Y, rect.W, rect.H, color.NRGBA{255, 220, 150, 50})
 		}

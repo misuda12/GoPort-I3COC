@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image/color"
 	"math/rand"
+	"slices"
 	"strings"
 )
 
@@ -368,7 +369,7 @@ var woundMonsters = map[int]int{
 	42: woundInfection, 174: woundInfection, 329: woundInfection,
 }
 
-// woundOnHit – krvácení: 15 % šance, 5 s, 2 + 0,6 × úroveň za sekundu; infekce: 20 %, 10 s,
+// woundOnHit – krvácení: 15 % šance, 8 s, 2 + 0,6 × úroveň za sekundu; infekce: 20 %, 10 s,
 // 1 + 0,3 × úroveň za sekundu a po dobu nákazy se nedoplňuje HP. Nová rána jen obnoví trvání.
 func (world *World) woundOnHit(actor, target *Char) {
 	kind := 0
@@ -378,7 +379,7 @@ func (world *World) woundOnHit(actor, target *Char) {
 	if kind == 0 || target.Team != TeamPlayer || !target.Alive() {
 		return
 	}
-	chance, secs, dmg := 15, 5, 2+actor.Level*6/10
+	chance, secs, dmg := 15, 8, 2+actor.Level*6/10
 	if kind == woundInfection {
 		chance, secs, dmg = 20, 10, 1+actor.Level*3/10
 	}
@@ -716,7 +717,8 @@ func (world *World) CHAR_Process(character *Char) {
 	if combat.regen >= 30 && character.HP > 0 {
 		combat.regen = 0
 		infected := combat.wound.left > 0 && combat.wound.kind == woundInfection
-		if (character.Team != TeamPlayer || !world.Hardcore()) && !infected { // Hardcore a infekce: bez regenerace HP
+		// Hardcore a infekce: bez regenerace HP; v části bez hrdiny (???, šedá obrazovka) Hardcore regeneraci nebere
+		if (character.Team != TeamPlayer || !world.Hardcore() || world.mercBlock || world.MapEffect) && !infected {
 			character.CHAR_AddLife(max(character.CHAR_GetAttr(AttrHPRegen), 1))
 		}
 		character.CHAR_AddMana(max(character.CHAR_GetAttr(AttrMPRegen), 1))
@@ -1610,6 +1612,21 @@ func (world *World) processActUnits(actor *Char, act, lvl, x, y, rng int, primar
 				}
 			} else if len(failed) < 16 {
 				failed = append(failed, target)
+			}
+		}
+	}
+	// port (přání hráče): Poison Twister (140) Adely a ostatních Medus zasažené i otráví – stav a jed
+	// z jednotek Aela's Snake (akce 151); v datech originálu je to jen poškození
+	if act == 140 {
+		poison := actData.U16(151, 16)
+		for _, target := range targets {
+			if target == nil || target.removed || !target.Alive() || slices.Contains(failed, target) {
+				continue
+			}
+			for u := poison + 1; u < poison+actData.U8(151, 18); u++ {
+				val := CAL_Calculate(world.formula(actUnit.U16(u, 5)), lvl, world.baseLevel(151))
+				add := CAL_Calculate(world.formula(actUnit.U16(u, 7)), lvl, world.baseLevel(151))
+				world.CHAR_ProcessActUnit(actor, target, 151, actUnit.S8(u, 0), actUnit.S8(u, 3), actUnit.S8(u, 4), val, add)
 			}
 		}
 	}

@@ -17,6 +17,7 @@ type TextTable struct {
 	data     []byte
 	offs     []int
 	replace  *strings.Replacer // jméno hrdiny v textech
+	hero     string            // jméno hrdiny (SetHeroName)
 	fixes    bool              // úpravy portu (portTextFixes) – jen hlavní texty
 	game     map[int]string    // překlad textů hry podle čísla (texts_<jazyk>.tsv)
 	ui       map[string]string // překlad textů portu podle anglického originálu
@@ -30,11 +31,43 @@ const HeroName = "Lucio"
 
 // SetHeroName nahradí ve všech textech jméno hrdiny (Lucio) jménem name.
 func (textTable *TextTable) SetHeroName(name string) {
+	textTable.hero = name
+	textTable.buildReplace()
+}
+
+// buildReplace – náhrady jména hrdiny podle jména a jazyka: koktání („Lu... Lucio“, „Lu-Lucio“) začne prvními
+// dvěma písmeny nového jména, v češtině se jméno skloňuje (Lucia, Luciovi, Luciem → tvary nového jména).
+func (textTable *TextTable) buildReplace() {
+	name := textTable.hero
 	if name == "" || name == HeroName {
 		textTable.replace = nil
 		return
 	}
-	textTable.replace = strings.NewReplacer(HeroName, name)
+	r := []rune(name)
+	stutter := string(r[:min(2, len(r))])
+	pairs := []string{"Lu... " + HeroName, stutter + "... " + name, "Lu-" + HeroName, stutter + "-" + name}
+	if textTable.lang == "cs" {
+		gen, dat, ins := czechCases(name)
+		pairs = append(pairs, HeroName+"vi", dat, "Luciem", ins, "Lucia", gen) // Luciovi, Luciem, Lucia
+	}
+	textTable.replace = strings.NewReplacer(append(pairs, HeroName, name)...)
+}
+
+// czechCases – 2., 3. a 7. pád mužského jména (vzory pán / předseda; Lucio jako Lucia, Luciovi, Luciem).
+// Jména končící na jinou samohlásku (René, Jiří, Toby) se neskloňují.
+func czechCases(name string) (gen, dat, ins string) {
+	r := []rune(name)
+	last := strings.ToLower(string(r[len(r)-1]))
+	stem := string(r[:len(r)-1])
+	switch {
+	case last == "o":
+		return stem + "a", stem + "ovi", stem + "em"
+	case last == "a":
+		return stem + "y", stem + "ovi", stem + "ou"
+	case strings.Contains("eiyouáéíóúůýě", last):
+		return name, name, name
+	}
+	return name + "a", name + "ovi", name + "em"
 }
 
 func ParseTextTable(b []byte) (*TextTable, error) {
@@ -223,6 +256,7 @@ func ImportLanguageFiles(extra ...string) {
 // se doplní na konec. Co chybí nebo nejde přečíst, zůstane v originále a zapíše se do logu (klíč / řádek).
 // Číselné klíče za koncem tabulky hry jsou nové texty (do budoucna) – platí jen z překladu.
 func (textTable *TextTable) SetLanguage(code string) error {
+	defer textTable.buildReplace() // skloňování jména hrdiny podle jazyka
 	textTable.game, textTable.ui, textTable.langPath, textTable.lang = map[int]string{}, map[string]string{}, "", code
 	path := LanguageFile(code)
 	if path == "" && code == Languages[0] {

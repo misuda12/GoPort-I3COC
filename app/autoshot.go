@@ -62,6 +62,39 @@ func newAutoShot() *autoShot {
 		}
 		return shot
 	}
+	if os.Getenv("INOTIA3_AUTOSHOT_TUTOR") != "" { // nápovědy pro nové hráče: šipka nad Fusion Machine, dýka a Sell
+		clean := func(world *game.World) {
+			for i := range world.Events.State {
+				world.Events.State[i] = 0xff
+			}
+			world.Events.Cur = -1
+			world.Events.Dialog, world.Events.Narr = nil, nil
+			world.Events.FillTrans = 0
+		}
+		shot.steps = []func(app *App){
+			func(app *App) { startGame(app, 0) },
+			func(app *App) { // Frost Wind Village, úkol Handmade Item 2
+				world := gs(app).session.World
+				clean(world)
+				world.MAP_Load(12)
+				world.PlacePlayer(27, 13)
+				world.QUESTSYSTEM_ChangeQuestState(game.QuestTutorialFusion, game.QuestActive)
+			},
+			func(app *App) { // úkol Unidentified Item: inventář s dýkou
+				world := gs(app).session.World
+				world.QUESTSYSTEM_ChangeQuestState(game.QuestTutorialAppraise, game.QuestActive)
+				world.PopupMsg = nil
+				gs(app).menu = &charMenu{tab: 2}
+			},
+			func(app *App) { // obchod, karta Buy: pulzuje Sell
+				scene := gs(app)
+				scene.menu = nil
+				scene.shop = &shopMenu{shop: scene.session.World.DEALSYSTEM_MakeSaleList(scene.session.World.NewNPC(7)), count: 1}
+			},
+			func(app *App) { gs(app).shop.sell = true }, // karta Sell: rámeček kolem dýky
+		}
+		return shot
+	}
 	if os.Getenv("INOTIA3_AUTOSHOT_TARGET") != "" { // panel cíle: běžná příšera a boss
 		target := func(boss bool) func(app *App) {
 			return func(app *App) {

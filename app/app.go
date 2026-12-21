@@ -41,9 +41,6 @@ const (
 	ticksPerGameTick = 4
 )
 
-// debugMode zapíná ladicí nástroje (spuštění s -debug).
-var debugMode bool
-
 // Scene – jedna obrazovka (STATE_*).
 type Scene interface {
 	Update(app *App) error
@@ -313,11 +310,9 @@ func (app *App) Layout(w, h int) (int, int) {
 	return ViewW, ViewH
 }
 
-// Run otevře okno a spustí hru. path je cesta k APK hry (prázdná = hledat vedle programu),
-// debug zapne ladicí nástroje, console otevře okno konzole (Windows), verbose zapíše výpisy i do inotia3.log.
-func Run(path string, debug, console, verbose bool) error {
-	debugMode = debug
-	logPath := setupLog(console, verbose)
+// Run otevře okno a spustí hru. path je cesta k APK hry (prázdná = hledat vedle programu).
+func Run(path string) error {
+	attachConsole() // Windows: spuštěno z příkazové řádky → výpisy do ní
 	ebiten.SetWindowTitle("Inotia 3: Children of Carnia")
 	ebiten.SetWindowSize(ScreenW*2, ScreenH*2)
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
@@ -329,9 +324,6 @@ func Run(path string, debug, console, verbose bool) error {
 	}
 	logDirs(path, why)
 	res.ImportLanguageFiles(filepath.Dir(path)) // překlady položené vedle programu nebo APK
-	if logPath != "" {
-		log.Printf("Log file: %s", logPath)
-	}
 	if path != "" {
 		if assets, err := res.Open(path); err != nil {
 			app.err = err.Error()
@@ -402,29 +394,7 @@ func (scene *viewerScene) Draw(app *App, screen *ebiten.Image) { scene.view.Draw
 
 // PortRevision – revize portu: počet kol úprav v naší konverzaci, která jsou v kontextu vidět (od 12. 12. 14:56;
 // starší kola se nedochovala). Každé další doručení zvýší číslo o 1.
-const PortRevision = 75
-
-// setupLog – výpisy jdou do konzole (Windows: příkazová řádka, ze které se hra spustila, nebo vlastní okno
-// s -console); s -verbose navíc do souboru inotia3.log ve složce nastavení (přepíše se při každém spuštění).
-// Vrátí cestu k souboru, nebo "".
-func setupLog(console, verbose bool) string {
-	if console {
-		openConsole() // Windows: vlastní okno konzole (-console); jinde nic
-	}
-	attachConsole() // Windows: spuštěno z příkazové řádky → výpisy do ní
-	if !verbose {
-		return ""
-	}
-	path := filepath.Join(res.ConfigDir(), "inotia3.log")
-	os.MkdirAll(res.ConfigDir(), 0o755)
-	f, err := os.Create(path)
-	if err != nil {
-		log.Printf("Cannot create log file: %v", err)
-		return ""
-	}
-	log.SetOutput(io.MultiWriter(os.Stderr, f))
-	return path
-}
+const PortRevision = 76
 
 // startProfile – INOTIA3_CPUPROFILE=soubor: profil CPU (vývojová pomůcka), INOTIA3_CPUPROFILE_SEC=n jen
 // prvních n sekund; vrací ukončení.

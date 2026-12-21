@@ -1,4 +1,4 @@
-// Package viewer je ladicí prohlížeč dat hry: mapy, sprity, texty a hudba (spuštění s -debug, F12).
+// Package viewer je ladicí prohlížeč dat hry: mapy, sprity, texty a hudba (F12).
 package viewer
 
 import (

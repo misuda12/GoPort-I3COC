@@ -1093,9 +1093,15 @@ func (world *World) ItemStatsCompared(character *Char, item *Item) []StatLine {
 // ItemIsUpgrade – zelená šipka v batohu: postava předmět může nasadit a je lepší než nasazený (zbraň podle
 // poškození, zbroj podle obrany, ostatní podle počtu lepších a horších hodnot); prázdný slot = vždy lepší.
 func (world *World) ItemIsUpgrade(character *Char, item *Item) bool {
-	equipped, _, ok := world.ItemCompareTarget(character, item)
+	equipped, slot, ok := world.ItemCompareTarget(character, item)
 	if !ok {
 		return false
+	}
+	if slot == EquipOffhand { // k obouruční zbrani nic do druhé ruky; štít místo druhé zbraně není „lepší“
+		if world.ITEMCLASS_IsTwoHanded(character.Equip[EquipWeapon]) ||
+			(equipped != nil && world.ITEMSYSTEM_IsWeapon(equipped.ID) != world.ITEMSYSTEM_IsWeapon(item.ID)) {
+			return false
+		}
 	}
 	if equipped == nil {
 		return true

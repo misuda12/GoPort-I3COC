@@ -71,6 +71,7 @@ type World struct {
 	Inventory                *Inventory // INVEN
 	CHECKTIME_nPotionTick    int        // CHECKTIME_nPotionTick
 	CHECKTIME_nBuffItemTick  int        // CHECKTIME_nBuffItemTick
+	CHECKTIME_nReviveTick    int        // port: odpočet svitků oživení
 	CHECKTIME_nFreeWillTick  int        // CHECKTIME_nFreeWillTick (předmět 878)
 	CHECKTIME_nSiegeItemTick int        // CHECKTIME_nSiegeItemTick (předmět 879)
 
@@ -117,6 +118,9 @@ type World struct {
 	Gamma                 []int        // CHARBOSS gamma filtr: ztmavení obrazovky po ticích
 	MINELEVEL_nGrade      int          // MINELEVEL_nGrade: obtížnost Carp Deity Dungeon (0–2)
 	pendingLink           *res.MapLink // přechod čekající na volbu obtížnosti
+	trail                 [][2]int     // stopa ovládané postavy (body po ≤ 8 px), po ní jde družina (followTrail)
+	trailTick, trailMap   int
+	trailOwner            *Char
 	OnMineLevel           func()       // GAMESTATE stav 50: nabídka obtížnosti
 	MAPPREVLINK_Info      [4]int       // MAPPREVLINK_Info: mapa, x, y (dlaždice), směr před poslední změnou mapy
 	Roster                []*Char      // společníci mimo družinu (Mercenary Manager)

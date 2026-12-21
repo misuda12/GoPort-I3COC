@@ -131,6 +131,14 @@ func (world *World) MAP_Load(id int) error {
 		}
 	}
 	world.MAPITEMSYSTEM_pPool = nil // MAPITEMSYSTEM_Unload
+	// port: vyvolaní pomocníci družiny (Summon Golem) jdou s ní; zbývající čas vyvolání (stav 12)
+	// i odpočty dovedností běží dál beze změny
+	var summons []*Char
+	for _, character := range world.CHARSYSTEM_pPool {
+		if world.partySummon(character) {
+			summons = append(summons, character)
+		}
+	}
 	// postavy: hlavní postava a družina zůstávají, NPC z mapy (CHARSYSTEM_RemoveMap)
 	world.CHARSYSTEM_pPool = world.CHARSYSTEM_pPool[:0]
 	world.Bubbles = nil
@@ -152,6 +160,10 @@ func (world *World) MAP_Load(id int) error {
 			}
 			world.CHARSYSTEM_pPool = append(world.CHARSYSTEM_pPool, character)
 		}
+	}
+	for _, character := range summons {
+		character.path, character.Action, character.Frame = nil, ActStand, 0
+		world.CHARSYSTEM_pPool = append(world.CHARSYSTEM_pPool, character)
 	}
 	world.boxLocs, world.wellLocs, world.shopStatic, world.shopMarkup = nil, nil, nil, nil
 	// stejné NPC může být na mapě vícekrát (zátarasy, vesničané) – vynechá se jen to, kdo už je v družině
@@ -205,7 +217,7 @@ func (world *World) MAP_Load(id int) error {
 	world.ACTTRANSSYSTEM_RemoveAll() // střely a kouzla v letu zůstávají na staré mapě
 	// boj končí: hráč i družina přestanou útočit na cíle ze staré mapy
 	for _, character := range world.CHARSYSTEM_pPool {
-		if character == world.PLAYER_pActivePlayer || world.inParty(character) {
+		if character == world.PLAYER_pActivePlayer || world.inParty(character) || world.partySummon(character) {
 			if character.Alive() {
 				world.CHAR_StopCombat(character)
 			}
